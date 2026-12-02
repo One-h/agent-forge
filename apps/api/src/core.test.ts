@@ -2914,7 +2914,7 @@ test("all global Lark settings map to one PATCH and independent GET before the l
     const saved = getAppSettings();
     assert.deepEqual(saved, { ...before, ...payload, larkOwnerMentionAssistBotIds: ["ou_botB", "ou_botA"], larkGroupSpontaneousChatIds: ["oc_b", "oc_a"], larkGroupMessageReactionChatIds: ["oc_b", "oc_a"] });
     assert.equal((db.prepare("SELECT count(*) AS count FROM local_audit_events WHERE action = 'settings.updated'").get() as { count: number }).count, 1);
-    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 30);
+    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 31);
     assert.equal(Object.keys(expected).length, Object.keys(saved).filter((key) => key.startsWith("lark")).length);
   } finally { config.larkAgentUrl = previousUrl; globalThis.fetch = originalFetch; await app.close(); }
 });
@@ -3403,7 +3403,7 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   await app.register(issueRoutes);
   const local = getAppSettings();
   let remote: Record<string, unknown> = {
-    ...completeLarkRuntimeSettings(), taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false
+    ...completeLarkRuntimeSettings(), turnAutoApprovalNotificationsEnabled: true, taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false
   };
   const calls: string[] = [];
   const writes: Array<Record<string, unknown>> = [];
@@ -3421,14 +3421,14 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   const patch = (payload: object) => app.inject({ method: "PATCH", url: "/api/lark/runtime-controls", payload });
   const controls = async () => (await app.inject("/api/settings")).json().larkRuntimeControls;
   try {
-    assert.deepEqual(await controls(), { interimRepliesEnabled: true, ownerMessageFastPathEnabled: true,
+    assert.deepEqual(await controls(), { interimRepliesEnabled: true, turnAutoApprovalNotificationsEnabled: true, ownerMessageFastPathEnabled: true,
       taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false, ownerApproverConfigured: true });
     assert.equal((await patch({})).statusCode, 400);
     assert.equal((await patch({ trustedExecutionEnabled: true })).statusCode, 400);
     assert.equal((await app.inject({ method: "PATCH", url: "/api/lark/runtime-controls",
       headers: { origin: "https://foreign.example" }, payload: { interimRepliesEnabled: true } })).statusCode, 403);
     calls.length = 0;
-    const requested = { taskOrchestrationGlobalEnabled: true, interimRepliesEnabled: false, ownerMessageFastPathEnabled: false };
+    const requested = { taskOrchestrationGlobalEnabled: true, turnAutoApprovalNotificationsEnabled: false, interimRepliesEnabled: false, ownerMessageFastPathEnabled: false };
     const saved = await patch(requested);
     assert.equal(saved.statusCode, 200, saved.body);
     assert.deepEqual(saved.json(), requested);

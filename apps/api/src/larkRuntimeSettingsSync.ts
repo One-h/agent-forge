@@ -18,6 +18,7 @@ export const larkRuntimeSettingsSchema = z.object({
   listenerEnabled: z.boolean(),
   repliesEnabled: z.boolean(),
   interimRepliesEnabled: z.boolean(),
+  turnAutoApprovalNotificationsEnabled: z.boolean(),
   ownerMessageFastPathEnabled: z.boolean(),
   taskOrchestrationGlobalEnabled: z.boolean(),
   executionReceiptsEnabled: z.boolean(),
@@ -50,6 +51,7 @@ export const larkRuntimeSettingsSchema = z.object({
 export type RuntimeSettingsPatch = Partial<z.infer<typeof larkRuntimeSettingsSchema>>;
 export const larkRuntimeControlPatchSchema = larkRuntimeSettingsSchema.pick({
   interimRepliesEnabled: true,
+  turnAutoApprovalNotificationsEnabled: true,
   ownerMessageFastPathEnabled: true,
   taskOrchestrationGlobalEnabled: true
 }).partial();
@@ -108,6 +110,7 @@ export function readLarkRuntimeControls(remote: unknown) {
   const flag = (key: string) => typeof values[key] === "boolean" ? values[key] as boolean : null;
   return {
     interimRepliesEnabled: flag("interimRepliesEnabled"),
+    turnAutoApprovalNotificationsEnabled: flag("turnAutoApprovalNotificationsEnabled"),
     ownerMessageFastPathEnabled: flag("ownerMessageFastPathEnabled"),
     taskOrchestrationGlobalEnabled: flag("taskOrchestrationGlobalEnabled"),
     taskOrchestrationEnabled: flag("taskOrchestrationEnabled"),

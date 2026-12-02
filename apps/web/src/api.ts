@@ -196,7 +196,7 @@ export type Settings = {
   prompts: PromptSettings;
 };
 
-export type LarkWritableRuntimeControl = "interimRepliesEnabled" | "ownerMessageFastPathEnabled" | "taskOrchestrationGlobalEnabled";
+export type LarkWritableRuntimeControl = "interimRepliesEnabled" | "ownerMessageFastPathEnabled" | "taskOrchestrationGlobalEnabled" | "turnAutoApprovalNotificationsEnabled";
 export type LarkRuntimeControls = Record<LarkWritableRuntimeControl, boolean | null> & {
   taskOrchestrationEnabled: boolean | null;
   ownerApproverConfigured: boolean | null;

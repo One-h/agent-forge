@@ -912,6 +912,9 @@ export function SettingsPage() {
           <SettingToggle checked={settings.appSettings.larkTrustedExecutionEnabled} disabled={saving || !settings.larkCodexResponder.trustedExecutionConfigurable} label="允许可信发送人高权限执行" onChange={(checked) => void updateSetting({ larkTrustedExecutionEnabled: checked })} />
           {!settings.larkCodexResponder.trustedExecutionConfigurable && <p className="subtle">当前 Agent 未提供有效可信执行配置；请检查连接或更新 Agent 后再保存。</p>}
           <SettingToggle checked={settings.appSettings.larkTurnAutoApprovalEnabled} disabled={saving || !settings.larkCodexResponder.turnAutoApprovalConfigurable} label="自动审批当前任务" onChange={(checked) => void updateSetting({ larkTurnAutoApprovalEnabled: checked })} />
+          <SettingToggle label="发送自动审批通过通知" checked={larkControls?.turnAutoApprovalNotificationsEnabled === true}
+            disabled={saving || typeof larkControls?.turnAutoApprovalNotificationsEnabled !== "boolean"}
+            onChange={checked => void updateLarkControl("turnAutoApprovalNotificationsEnabled", checked)} />
           <Link className="inlineLink" to="/approvals"><History size={15} />查看审批记录</Link>
           <div className="settingsField">
             <label htmlFor="deploymentAdapterPath">本机部署适配脚本（可选）</label>
