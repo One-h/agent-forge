@@ -1,7 +1,8 @@
 import { config } from "./config.js";
 import { addJobEvent, cleanupExpiredRepoSetupLocks, db, getAppSettings, migrate, updatePrReviewRunForJob, type RepairJobRow } from "./db.js";
 import { syncGiteaIssues } from "./gitea.js";
-import { cleanupCodexJobSession, cleanupFinishedCodexTmuxSessions, reconcileCompletedAppServerReviewSessions, reconcilePrReviewRunArtifacts, resumeCodexJob, runCodexJob } from "./codexRunner.js";
+import { cleanupFinishedCodexTmuxSessions, reconcileCompletedAppServerReviewSessions, reconcilePrReviewRunArtifacts } from "./codexRunner.js";
+import { resolveBackgroundExecutionAdapter } from "./executionAdapter.js";
 import { nowIso } from "./time.js";
 import { startTodoNotificationWorker, stopTodoNotificationWorker } from "./todoNotifications.js";
 
@@ -23,18 +24,19 @@ function runningJobs(): RepairJobRow[] {
 }
 
 async function runJob(job: RepairJobRow): Promise<void> {
+  const adapter = resolveBackgroundExecutionAdapter();
   activeJobs.add(job.id);
   const startedAt = nowIso();
   db.prepare("UPDATE repair_jobs SET status = 'running', started_at = ?, updated_at = ? WHERE id = ?").run(startedAt, startedAt, job.id);
   updatePrReviewRunForJob(job.id, { status: "running", startedAt });
   try {
-    await runCodexJob(job);
+    await adapter.runJob(job);
   } catch (error) {
     const latest = db.prepare("SELECT status FROM repair_jobs WHERE id = ?").get(job.id) as { status: string } | undefined;
     if (latest?.status === "blocked") {
       addJobEvent(job.id, "warn", "Job stopped after cancellation");
       updatePrReviewRunForJob(job.id, { status: "cancelled", finishedAt: nowIso(), errorMessage: "Cancelled by user" });
-      cleanupCodexJobSession({ ...job, status: "blocked" });
+      adapter.cleanupJobSession({ ...job, status: "blocked" });
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -47,17 +49,18 @@ async function runJob(job: RepairJobRow): Promise<void> {
     );
     addJobEvent(job.id, "error", message);
     updatePrReviewRunForJob(job.id, { status: "failed", errorMessage: message, finishedAt });
-    cleanupCodexJobSession({ ...job, status: "failed" });
+    adapter.cleanupJobSession({ ...job, status: "failed" });
   } finally {
     activeJobs.delete(job.id);
   }
 }
 
 async function resumeJob(job: RepairJobRow): Promise<void> {
+  const adapter = resolveBackgroundExecutionAdapter();
   activeJobs.add(job.id);
   updatePrReviewRunForJob(job.id, { status: "running", startedAt: job.started_at ?? nowIso() });
   try {
-    await resumeCodexJob(job);
+    await adapter.resumeJob(job);
   } catch (error) {
     const latest = db.prepare("SELECT status FROM repair_jobs WHERE id = ?").get(job.id) as { status: string } | undefined;
     if (latest?.status !== "running") {
@@ -73,7 +76,7 @@ async function resumeJob(job: RepairJobRow): Promise<void> {
     );
     addJobEvent(job.id, "error", message);
     updatePrReviewRunForJob(job.id, { status: "failed", errorMessage: message, finishedAt });
-    cleanupCodexJobSession({ ...job, status: "failed" });
+    adapter.cleanupJobSession({ ...job, status: "failed" });
   } finally {
     activeJobs.delete(job.id);
   }

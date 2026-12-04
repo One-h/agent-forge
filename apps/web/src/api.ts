@@ -417,6 +417,40 @@ export type LarkTaskDetail = LarkTaskSummary & {
 };
 
 export type LarkTopicEngineSelection = { engineId: string; model: string | null };
+export function validLarkExternalModelId(model: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,119}$/.test(model);
+}
+export type LarkAdapterCapabilities = {
+  imageInput: boolean;
+  mcpServers: boolean;
+  sameTurnSteer: boolean;
+  nativeApproval: boolean;
+  restrictedSandbox: boolean;
+  reasoningEffort: boolean;
+  sessionResume: boolean;
+  structuredOutput: boolean;
+};
+export type LarkCapabilityMode = "native" | "l2-universal";
+export type LarkEngineCatalogEntry = {
+  id: string;
+  label: string;
+  driverKind: "codex-app-server" | "acp" | "claude-native" | "cli-stream";
+  dialect?: string;
+  models: string[];
+  capabilities: LarkAdapterCapabilities;
+  capabilityModes?: Partial<Record<keyof LarkAdapterCapabilities, LarkCapabilityMode>>;
+  available: boolean;
+  builtin?: boolean;
+  detail?: string;
+  probe?: { ok: boolean; version?: string; detail?: string };
+};
+export type LarkEnginesCatalog = {
+  defaults: {
+    conversation: LarkTopicEngineSelection;
+    approvalReviewer: LarkTopicEngineSelection;
+  };
+  engines: LarkEngineCatalogEntry[];
+};
 export type LarkTopicExecutionSettings = {
   override: LarkTopicEngineSelection | null;
   effective: LarkTopicEngineSelection;
@@ -843,6 +877,10 @@ export const api = {
   larkTask: (id: string, signal?: AbortSignal) => request<LarkTaskDetail>(`/api/lark/orchestration-tasks/${encodeURIComponent(id)}`, { signal }),
   larkTaskFile: (id: string, resultId: string, fileId: number) =>
     `/api/lark/orchestration-tasks/${encodeURIComponent(id)}/results/${encodeURIComponent(resultId)}/files/${fileId}`,
+  larkEngines: (probe = false, signal?: AbortSignal) =>
+    request<LarkEnginesCatalog>(`/api/lark/engines${probe ? "?probe=1" : ""}`, { signal }),
+  updateLarkEngineDefaults: (payload: { conversation?: LarkTopicEngineSelection; approvalReviewer?: LarkTopicEngineSelection }) =>
+    request<LarkEnginesCatalog>("/api/lark/engines/defaults", { method: "PUT", body: JSON.stringify(payload) }),
   larkExecution: (chatId: string, threadId: string | undefined, signal?: AbortSignal) =>
     request<LarkTopicExecutionSettings>(larkExecutionPath(chatId, threadId), { signal }),
   updateLarkExecution: (chatId: string, threadId: string | undefined, override: LarkTopicEngineSelection | null) =>

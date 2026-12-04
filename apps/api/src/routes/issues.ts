@@ -50,6 +50,55 @@ const larkExecutionSchema = z.object({
   engines: z.array(z.object({ id: topicEngineIdSchema, label: z.string().min(1).max(100), models: z.array(engineModelIdSchema) })),
   codexModel: conversationModelSchema.shape.codexModel.optional()
 });
+const larkAdapterCapabilitiesSchema = z.object({
+  imageInput: z.boolean(),
+  mcpServers: z.boolean(),
+  sameTurnSteer: z.boolean(),
+  nativeApproval: z.boolean(),
+  restrictedSandbox: z.boolean(),
+  reasoningEffort: z.boolean(),
+  sessionResume: z.boolean(),
+  structuredOutput: z.boolean()
+});
+const larkCapabilityModeSchema = z.enum(["native", "l2-universal"]);
+const larkAdapterCapabilityModesSchema = z.object({
+  imageInput: larkCapabilityModeSchema.optional(),
+  mcpServers: larkCapabilityModeSchema.optional(),
+  sameTurnSteer: larkCapabilityModeSchema.optional(),
+  nativeApproval: larkCapabilityModeSchema.optional(),
+  restrictedSandbox: larkCapabilityModeSchema.optional(),
+  reasoningEffort: larkCapabilityModeSchema.optional(),
+  sessionResume: larkCapabilityModeSchema.optional(),
+  structuredOutput: larkCapabilityModeSchema.optional()
+}).optional();
+const larkEngineCatalogEntrySchema = z.object({
+  id: topicEngineIdSchema,
+  label: z.string().min(1).max(100),
+  driverKind: z.enum(["codex-app-server", "acp", "claude-native", "cli-stream"]),
+  dialect: z.string().min(1).max(40).optional(),
+  models: z.array(engineModelIdSchema),
+  capabilities: larkAdapterCapabilitiesSchema,
+  capabilityModes: larkAdapterCapabilityModesSchema,
+  available: z.boolean(),
+  builtin: z.boolean().optional(),
+  detail: z.string().max(400).optional(),
+  probe: z.object({
+    ok: z.boolean(),
+    version: z.string().max(80).optional(),
+    detail: z.string().max(400).optional()
+  }).optional()
+});
+const larkEnginesCatalogSchema = z.object({
+  defaults: z.object({
+    conversation: topicEngineSelectionSchema,
+    approvalReviewer: topicEngineSelectionSchema
+  }),
+  engines: z.array(larkEngineCatalogEntrySchema)
+});
+const larkEngineDefaultsPatchSchema = z.object({
+  conversation: topicEngineSelectionSchema.optional(),
+  approvalReviewer: topicEngineSelectionSchema.optional()
+}).strict().refine(value => value.conversation !== undefined || value.approvalReviewer !== undefined);
 const deploymentAdapterSchema = z.string().trim().max(4096).refine(value => !value || path.isAbsolute(value), "部署适配脚本必须是绝对路径");
 const approvalHistoryQuerySchema = z.object({
   kind: z.enum(["auto", "manual", "all"]).default("auto"),
@@ -658,6 +707,61 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
         }
         return result.data;
       } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+    }
+  });
+  app.get("/api/lark/engines", async (request, reply) => {
+    if (!isLocalForgeRequest(request)) {
+      return reply.code(403).send({ code: "LARK_ENGINES_LOCAL_ONLY", message: "引擎配置仅可在本机 Forge 管理。" });
+    }
+    if (!config.larkAgentUrl || !config.larkAgentToken) {
+      return reply.code(503).send({ code: "LARK_TOPIC_NOT_CONFIGURED", message: "Forge 尚未配置独立 Lark Agent 或运行时令牌。" });
+    }
+    const query = request.query as { probe?: string } | undefined;
+    const suffix = query?.probe === "1" || query?.probe === "true" ? "?probe=1" : "";
+    try {
+      return larkEnginesCatalogSchema.parse(await larkAgentProxyFetch(`/v1/engines${suffix}`));
+    } catch (error) {
+      if (error instanceof LarkAgentResponseError && error.statusCode === 404) {
+        return reply.code(404).send({ code: "LARK_ENGINES_UNSUPPORTED", message: "当前 Lark Agent 版本尚未提供统一引擎目录接口。" });
+      }
+      return sendLarkAgentProxyError(reply, request, error);
+    }
+  });
+  app.put("/api/lark/engines/defaults", async (request, reply) => {
+    if (!isLocalForgeRequest(request)) {
+      return reply.code(403).send({ code: "LARK_ENGINES_LOCAL_ONLY", message: "引擎配置仅可在本机 Forge 管理。" });
+    }
+    if (!config.larkAgentUrl || !config.larkAgentToken) {
+      return reply.code(503).send({ code: "LARK_TOPIC_NOT_CONFIGURED", message: "Forge 尚未配置独立 Lark Agent 或运行时令牌。" });
+    }
+    const input = larkEngineDefaultsPatchSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+    try {
+      await larkAgentProxyFetch("/v1/engines/defaults", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input.data)
+      });
+      const verified = larkEnginesCatalogSchema.parse(await larkAgentProxyFetch("/v1/engines"));
+      if (input.data.conversation && (
+        verified.defaults.conversation.engineId !== input.data.conversation.engineId
+        || (input.data.conversation.model !== null && verified.defaults.conversation.model !== input.data.conversation.model)
+      )) {
+        return reply.code(502).send({ code: "LARK_ENGINES_WRITE_UNCONFIRMED", message: "未能确认全局默认会话引擎已生效，请刷新后核对。" });
+      }
+      if (input.data.approvalReviewer && (
+        verified.defaults.approvalReviewer.engineId !== input.data.approvalReviewer.engineId
+        || (input.data.approvalReviewer.model !== null && verified.defaults.approvalReviewer.model !== input.data.approvalReviewer.model)
+      )) {
+        return reply.code(502).send({ code: "LARK_ENGINES_WRITE_UNCONFIRMED", message: "未能确认审批审校引擎已生效，请刷新后核对。" });
+      }
+      return verified;
+    } catch (error) {
+      if (error instanceof LarkAgentResponseError) {
+        if (error.statusCode === 404) return reply.code(404).send({ code: "LARK_ENGINES_UNSUPPORTED", message: "当前 Lark Agent 版本不支持全局引擎默认配置。" });
+        if (error.statusCode === 409) return reply.code(409).send({ code: "LARK_ENGINES_UNAVAILABLE", message: "所选引擎未注册或不支持该角色能力，请刷新后重试。" });
+      }
+      return sendLarkAgentProxyError(reply, request, error);
     }
   });
   for (const url of ["/api/lark/chats/:chatId/execution", "/api/lark/chats/:chatId/topics/:threadId/execution"]) app.route({
