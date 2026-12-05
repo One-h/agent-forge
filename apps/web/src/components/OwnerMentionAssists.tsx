@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, RefreshCw, Send } from "lucide-react";
+import { Check, MessageCircle, Send } from "lucide-react";
 import { api, type OwnerMentionAssist } from "../api";
+import { InboxRecord } from "./InboxRecord";
+import { LarkRefreshButton } from "./LarkWorkspaceHeader";
 
 const labels: Record<OwnerMentionAssist["status"], string> = {
   pending: "等待分析", handling: "处理中", reconsidering: "结合新回复重新判断", ready: "已确认待投递",
@@ -31,25 +33,24 @@ export function OwnerMentionAssistMessage({ item, onRefresh }: { item: OwnerMent
       } else { setError(String(err)); }
     } finally { setBusy(false); }
   };
-  return <article className="personalInboxMessage ownerMentionAssistMessage">
-    <div className="personalInboxMessageHeader"><strong>群聊协同</strong><span className="inboxState">{labels[item.status] ?? item.status}</span></div>
-    <div className="subtle personalInboxContent">{item.chat_id} · {item.sender_id} · #{item.id} · v{item.version}</div>
-    <p className="personalInboxContent">{item.content}</p>
+  return <InboxRecord title="群聊协同" meta={`消息 #${item.lark_message_id}`} preview={item.content} status={item.status} label={labels[item.status] ?? item.status}>
+    <div className="inboxOriginal"><small className="muted">原消息</small><p className="personalInboxContent">{item.content}</p></div>
     {item.ownerResponses.length > 0 && <div className="ownerMentionResponses"><strong>本人群内回复</strong>{item.ownerResponses.map(response => <div key={response.id}>
       <small className="subtle personalInboxContent">{response.message_at}{response.reply_to_message_id ? ` · 回复 ${response.reply_to_message_id}` : ""}</small>
       <p className="personalInboxContent">{response.content}</p>
     </div>)}</div>}
-    {item.reason && <p className="personalInboxContent subtle">原因：{item.reason}</p>}
+    {item.reason && <p className="personalInboxContent muted">原因：{item.reason}</p>}
     {item.question && <p className="inboxQuestion personalInboxContent">{item.question}</p>}
     {!item.enabled && <p className="subtle">此记录当前不可审核或发送。</p>}
     {error && <p className="inboxWarning" role="alert">{error}</p>}
     {stale && editable && <p className="inboxWarning" role="status">记录已有变化，请刷新后重新检查草稿。</p>}
     {editable ? <>
       <label className="inboxDraftLabel">机器人回复草稿<textarea disabled={busy || stale} maxLength={20_000} rows={4} value={draft} onChange={event => setDraft(event.target.value)} /></label>
-      <div className="actionGroup"><button disabled={busy || stale || !draft.trim()} onClick={() => void decide("send")}><Send size={15} />确认机器人发送</button>
-        <button className="ghostButton" disabled={busy || stale} onClick={() => void decide("dismiss")}><Check size={15} />忽略</button></div>
+      <div className="inboxActions"><button type="button" className="primaryButton" disabled={busy || stale || !draft.trim()} onClick={() => void decide("send")}><Send size={15} aria-hidden="true" />确认机器人发送</button>
+        <button type="button" className="ghostButton" disabled={busy || stale} onClick={() => void decide("dismiss")}><Check size={15} aria-hidden="true" />忽略</button></div>
     </> : item.draft && <p className="personalInboxContent">机器人草稿：{item.draft}</p>}
-  </article>;
+    <small className="muted inboxTechnical">{item.chat_id} · {item.sender_id} · #{item.id} · v{item.version}</small>
+  </InboxRecord>;
 }
 
 export function OwnerMentionAssists() {
@@ -81,12 +82,24 @@ export function OwnerMentionAssists() {
     return () => { active.current = false; ++requestSequence.current; window.clearInterval(timer); };
   }, []);
   const visible = items?.filter(item => all || !["sent", "dismissed", "ignored"].includes(item.status)) ?? [];
-  return <section className="ownerMentionAssists" aria-label="群聊协同待确认">
-    <div className="ownerMentionAssistsHeader"><h3>群聊协同待确认</h3><button className="ghostButton" disabled={loading} onClick={() => void refresh()} title="刷新群聊协同" aria-label="刷新群聊协同"><RefreshCw size={16} /></button></div>
+  return <section className="inboxSection" aria-labelledby="owner-mention-assists">
+    <div className="inboxSectionHeading">
+      <h3 id="owner-mention-assists">群聊协同待确认</h3>
+      <span className="muted">{items ? `${visible.length} 条` : "—"}</span>
+      <LarkRefreshButton label="刷新群聊协同" disabled={loading} onClick={() => void refresh()} />
+    </div>
     {error && <p className="inboxWarning" role="alert">{error}</p>}
-    <label className="ownerMentionAssistsFilter"><input type="checkbox" checked={all} onChange={event => setAll(event.target.checked)} />包含已处理记录</label>
-    {!items && !error && <p role="status">正在加载群聊协同…</p>}
-    {items && visible.length === 0 && <p className="subtle">暂无{all ? "协同" : "待确认"}记录。</p>}
-    {visible.map(item => <OwnerMentionAssistMessage key={`${item.id}:${revision}`} item={item} onRefresh={load} />)}
+    <div className="segmentedControl" role="group" aria-label="群聊协同筛选">
+      <button type="button" className={!all ? "active" : ""} aria-pressed={!all} onClick={() => setAll(false)}>待确认</button>
+      <button type="button" className={all ? "active" : ""} aria-pressed={all} onClick={() => setAll(true)}>全部协同记录</button>
+    </div>
+    <div className="inboxRecords" aria-busy={loading}>
+      {!items && !error && <div className="emptyState inboxEmpty" role="status">正在加载群聊协同…</div>}
+      {!items && error && <div className="emptyState inboxEmpty"><button type="button" className="ghostButton" disabled={loading} onClick={() => void refresh()}>重试加载</button></div>}
+      {items && visible.length === 0 && <div className="emptyState inboxEmpty">
+        <MessageCircle size={20} aria-hidden="true" /><span>{all ? "暂无协同记录" : "暂无待确认记录"}</span>
+      </div>}
+      {visible.map(item => <OwnerMentionAssistMessage key={`${item.id}:${revision}`} item={item} onRefresh={load} />)}
+    </div>
   </section>;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Download, GitCommitHorizontal, Workflow } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, Cpu, Download, Filter, GitCommitHorizontal, Send, ShieldCheck, Workflow, X } from "lucide-react";
 import { api, type LarkTaskDetail, type LarkTaskEngine } from "../api";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { LarkRefreshButton, LarkWorkspaceHeader } from "../components/LarkWorkspaceHeader";
@@ -21,14 +21,16 @@ const deliveryStatus: Record<string, string> = {
 };
 const verdicts: Record<string, string> = { pass: "验收通过", "changes requested": "待修改", inconclusive: "未得出结论" };
 const engines: Record<string, string> = { codex: "Codex", claude: "Claude", dsh: "DSH", opencode: "OpenCode", agy: "AGY", requester: "请求人" };
-const attentionStates = new Set(["authorizing", "awaiting_worker_clarification", "blocked", "failed", "uncertain", "rejected", "expired"]);
 const pageSize = 50;
 
 function engineText(value: LarkTaskEngine) { return engines[value.engine] ?? value.engine; }
+function chatText(value: string | null) { return value === "group" ? "群聊" : value === "p2p" ? "私聊" : null; }
 function stateBadge(value: string) {
   if (["completed", "accepted", "sent", "pass"].includes(value)) return "done";
-  if (["failed", "rejected", "blocked", "invalid_artifact"].includes(value)) return "failed";
-  if (["running", "submitted", "queued", "authorizing", "steering"].includes(value)) return "running";
+  if (["failed", "rejected", "interrupted", "invalid_artifact"].includes(value)) return "failed";
+  if (["running", "submitted", "steering"].includes(value)) return "running";
+  if (["authorizing", "awaiting_review", "awaiting_worker_clarification", "blocked", "changes_requested", "changes requested",
+    "expired", "uncertain", "inconclusive", "uploading", "sending"].includes(value)) return "stale";
   return "neutral";
 }
 
@@ -38,31 +40,42 @@ function Badge({ value, labels }: { value: string; labels: Record<string, string
 
 function TaskDetail({ task }: { task: LarkTaskDetail }) {
   const { execution, result, review, delivery } = task;
-  const reviewText = !review.required ? "未设置验收" : review.pending ? "待验收" : "尚无验收结论";
+  const worker = execution ?? task.worker;
+  const delivered = delivery.filter(item => item.state === "sent" && item.receipt).length;
+  const deliveryState = delivery.length === 0 ? "无投递记录"
+    : delivered === delivery.length ? "sent"
+    : delivery.some(item => item.state === "invalid_artifact") ? "invalid_artifact"
+    : delivery.some(item => item.state === "sending" || item.state === "sent") ? "sending"
+    : delivery.some(item => item.state === "uploading") ? "uploading" : "queued";
+  const noReview = !review.required ? "未设置验收" : review.pending ? "awaiting_review" : "尚无验收结论";
   return <div className="drawerStack larkTaskDetail">
-    <section>
-      <h3>任务目标</h3>
-      <p className="larkTaskText">{task.goal}</p>
-      <div className="larkTaskSource">
-        <Link className="inlineLink" to={`/lark-messages/${task.messageId}`}>查看原消息 #{task.messageId}<ArrowUpRight size={14} /></Link>
-        {attentionStates.has(task.status) && <Badge value={task.status} labels={taskStatus} />}
-      </div>
+    <section className="larkTaskOverview">
+      <div className="larkTaskSectionHeading"><h3>任务目标</h3><Badge value={task.status} labels={taskStatus} /></div>
+      <p className="larkTaskText larkTaskGoal">{task.goal}</p>
+      <dl className="larkTaskMeta">
+        <div><dt>请求人</dt><dd>{[task.requesterName, chatText(task.chatType)].filter(Boolean).join(" · ") || "—"}</dd></div>
+        <div><dt>请求时间</dt><dd>{task.requestedAt ? <time dateTime={task.requestedAt}>{formatTime(task.requestedAt)}</time> : "—"}</dd></div>
+        <div><dt>原消息</dt><dd><Link className="inlineLink" to={`/lark-messages/${task.messageId}`}>消息 #{task.messageId}<ArrowUpRight size={14} aria-hidden="true" /></Link></dd></div>
+      </dl>
     </section>
-    <section className="larkTaskStages" aria-label="任务状态">
-      <div><span className="muted">Worker 执行</span>
-        {execution ? <Badge value={execution.state} labels={executionStatus} /> : <span>尚未提交</span>}
-        <small>{engineText(execution ?? task.worker)}{(execution ?? task.worker).model ? ` · ${(execution ?? task.worker).model}` : ""}</small>
-      </div>
-      <div><span className="muted">结果验收</span>
-        {review.decision && !review.pending ? <Badge value={review.decision.verdict} labels={verdicts} /> : <span>{reviewText}</span>}
-        {review.reviewer && <small>{engineText(review.reviewer)}</small>}
-      </div>
-      <div><span className="muted">飞书投递</span>
-        <span>{delivery.length ? `已确认 ${delivery.filter(item => item.state === "sent" && item.receipt).length} / ${delivery.length}` : "无结果投递记录"}</span>
-        {delivery.length === 50 && <small>最近 50 条记录</small>}
-      </div>
+    <section className="larkTaskDetailSection" aria-labelledby="lark-task-progress">
+      <h3 id="lark-task-progress">任务进展</h3>
+      <dl className="larkTaskStages">
+        <div><dt><Cpu size={15} aria-hidden="true" /> Worker 执行</dt>
+          <dd><Badge value={execution?.state ?? "尚未提交"} labels={executionStatus} />
+            <small>{[engineText(worker), worker.model].filter(Boolean).join(" · ")}</small></dd>
+        </div>
+        <div><dt><ShieldCheck size={15} aria-hidden="true" /> 结果验收</dt>
+          <dd><Badge value={review.decision && !review.pending ? review.decision.verdict : noReview} labels={review.pending ? taskStatus : verdicts} />
+            {review.reviewer && <small>{engineText(review.reviewer)}</small>}</dd>
+        </div>
+        <div><dt><Send size={15} aria-hidden="true" /> 飞书投递</dt>
+          <dd><Badge value={deliveryState} labels={deliveryStatus} />
+            {delivery.length > 0 && <small>已确认 {delivered} / {delivery.length}{delivery.length === 50 ? " · 最近 50 条" : ""}</small>}</dd>
+        </div>
+      </dl>
     </section>
-    {result && <section>
+    {result && <section className="larkTaskDetailSection">
       <h3>已保存的结果</h3>
       {result.text && <p className="larkTaskText">{result.text}</p>}
       {result.artifacts.length > 0 && <ul className="larkTaskRecords" aria-label="冻结产物">
@@ -74,11 +87,11 @@ function TaskDetail({ task }: { task: LarkTaskDetail }) {
         </li>)}
       </ul>}
     </section>}
-    {review.decision && !review.pending && <section>
+    {review.decision && !review.pending && <section className="larkTaskDetailSection">
       <h3>验收结论</h3>
       <p className="larkTaskText">{review.decision.reason || verdicts[review.decision.verdict]}</p>
     </section>}
-    {delivery.length > 0 && <section>
+    {delivery.length > 0 && <section className="larkTaskDetailSection">
       <h3>投递回执</h3>
       <ul className="larkTaskRecords">{delivery.map(item => <li key={item.id}>
         <span><Badge value={item.state === "sent" && !item.receipt ? "sending" : item.state} labels={deliveryStatus} />{item.artifactName ?? "结果消息"}</span>
@@ -132,28 +145,45 @@ export function LarkTasksPage() {
   const search = params.size ? `?${params}` : "";
   const rerun = () => refresh(current => current + 1);
 
-  return <section className="pageStack">
+  return <section className="pageStack larkTasksPage">
     <LarkWorkspaceHeader title="派工任务" icon={<Workflow size={18} />} actions={<LarkRefreshButton label="刷新派工任务" onClick={rerun} disabled={loading} />} />
     <div className="toolbar larkTaskToolbar">
-      <select aria-label="任务状态" value={status} onChange={event => update({ status: event.target.value, offset: "" })}>
-        <option value="">全部状态</option>
-        {Object.entries(taskStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      {filterMessage && <button className="ghostButton" onClick={() => update({ messageId: "", offset: "" })}>消息 #{filterMessage} · 清除筛选</button>}
+      <label className="larkTaskStatusFilter">
+        <Filter size={15} aria-hidden="true" />
+        <select aria-label="任务状态" value={status} onChange={event => update({ status: event.target.value, offset: "" })}>
+          <option value="">全部状态</option>
+          {Object.entries(taskStatus).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {filterMessage && <button type="button" className="ghostButton" aria-label={`清除消息 #${filterMessage} 筛选`} onClick={() => update({ messageId: "", offset: "" })}>
+        消息 #{filterMessage}<X size={14} aria-hidden="true" />
+      </button>}
+      <span className="toolbarCount">第 {Math.floor(offset / pageSize) + 1} 页{page && ` · ${page.items.length} 条`}</span>
     </div>
-    {error && <div className="error" role="alert">{error}</div>}
-    {loading && <div className="emptyState" role="status">正在加载派工任务…</div>}
-    {!loading && !error && !page?.items.length && <div className="emptyState">暂无符合条件的派工任务</div>}
-    {!!page?.items.length && <div className="larkTaskTableWrap">
-      <table className="larkTaskTable"><thead><tr><th scope="col">任务</th><th scope="col">Worker</th><th scope="col">状态</th><th scope="col">请求时间</th></tr></thead>
-        <tbody>{page.items.map(task => <tr key={task.id}>
-          <td><Link className="larkTaskLink" to={`/lark-tasks/${encodeURIComponent(task.id)}${search}`}>{task.goal}</Link>
-            <small className="muted">{[task.requesterName, task.chatType === "group" ? "群聊" : task.chatType === "p2p" ? "私聊" : null, `消息 #${task.messageId}`].filter(Boolean).join(" · ")}</small></td>
-          <td>{engineText(task.worker)}{task.worker.model && <small className="muted">{task.worker.model}</small>}</td>
-          <td><Badge value={task.status} labels={taskStatus} /></td><td>{task.requestedAt ? formatTime(task.requestedAt) : "—"}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>}
+    <div className="larkTaskPanel" aria-busy={loading}>
+      <div className="larkTaskRow larkTaskListHeader" aria-hidden="true"><span>任务</span><span>执行引擎</span><span>状态</span><span>请求时间</span></div>
+      {!!page?.items.length && <ul className="larkTaskList" aria-label="派工记录">{page.items.map(task => <li key={task.id}>
+        <Link className="larkTaskRow larkTaskLink" to={`/lark-tasks/${encodeURIComponent(task.id)}${search}`} aria-current={taskId === task.id ? "page" : undefined}>
+          <span className="larkTaskSummary">
+            <strong title={task.goal}>{task.goal}</strong>
+            <small>{[task.requesterName, chatText(task.chatType), `消息 #${task.messageId}`].filter(Boolean).join(" · ")}</small>
+          </span>
+          <span className="larkTaskEngine"><span>{engineText(task.worker)}</span>{task.worker.model && <small title={task.worker.model}>{task.worker.model}</small>}</span>
+          <span className="larkTaskRowStatus"><Badge value={task.status} labels={taskStatus} /></span>
+          <span className="larkTaskTime">{task.requestedAt ? <time dateTime={task.requestedAt}>{formatTime(task.requestedAt)}</time> : "—"}</span>
+          <ChevronRight className="larkTaskChevron" size={16} aria-hidden="true" />
+        </Link>
+      </li>)}</ul>}
+      {loading && <div className="emptyState larkTaskEmpty" role="status">正在加载派工任务…</div>}
+      {!loading && error && <div className="emptyState larkTaskEmpty" role="alert">
+        <CircleAlert size={20} aria-hidden="true" /><span>{error}</span>
+        <button type="button" className="ghostButton" onClick={rerun}>重试</button>
+      </div>}
+      {!loading && !error && !page?.items.length && <div className="emptyState larkTaskEmpty">
+        <Workflow size={22} aria-hidden="true" /><span>{status || filterMessage ? "暂无符合条件的派工任务" : "暂无派工任务"}</span>
+        {(status || filterMessage) && <button type="button" className="ghostButton" onClick={() => update({ status: "", messageId: "", offset: "" })}>清除筛选</button>}
+      </div>}
+    </div>
     {(offset > 0 || page?.hasMore) && <nav className="approvalPagination" aria-label="派工任务分页">
       <button className="iconButton" title="上一页" aria-label="上一页" disabled={loading || offset === 0} onClick={() => update({ offset: offset > pageSize ? String(offset - pageSize) : "" })}><ChevronLeft size={16} /></button>
       <button className="iconButton" title="下一页" aria-label="下一页" disabled={loading || !page?.hasMore} onClick={() => update({ offset: String(offset + pageSize) })}><ChevronRight size={16} /></button>
