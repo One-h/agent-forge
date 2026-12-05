@@ -3,8 +3,10 @@ import { ChevronRight } from "lucide-react";
 
 const tones: Record<string, string> = {
   reviewing: "running", handling: "running", reconsidering: "running", sending: "running",
+  researching: "running", executing: "running", delivering: "running",
   needs_owner: "stale", awaiting_auth: "stale", send_unknown: "stale",
-  ready: "open", sent: "done", owner_replied: "done"
+  operation_unknown: "stale", delivery_unknown: "stale", waiting_source: "stale", claimed: "stale",
+  ready: "open", open: "open", sent: "done", owner_replied: "done", delivered: "done", forwarded: "done"
 };
 
 export function InboxRecord({ title, meta, preview, status, label, children }: {
