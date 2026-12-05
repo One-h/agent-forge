@@ -77,6 +77,8 @@ export function SettingsPage() {
   const [groupReactionChatIds, setGroupReactionChatIds] = useState("");
   const [spontaneousPercent, setSpontaneousPercent] = useState("8");
   const [spontaneousCooldownMinutes, setSpontaneousCooldownMinutes] = useState("10");
+  const [taskMaxGlobal, setTaskMaxGlobal] = useState("8");
+  const [taskMaxPerEngine, setTaskMaxPerEngine] = useState("3");
   const [retentionDays, setRetentionDays] = useState("30");
   const [saving, setSaving] = useState(false);
   const [contactsSyncing, setContactsSyncing] = useState(false);
@@ -148,6 +150,12 @@ export function SettingsPage() {
     setGroupReactionChatIds((next.appSettings.larkGroupMessageReactionChatIds ?? []).join("\n"));
     setSpontaneousPercent(String(Number(((next.appSettings.larkGroupSpontaneousReplyRate ?? 0.08) * 100).toFixed(4))));
     setSpontaneousCooldownMinutes(String(Number(((next.appSettings.larkGroupSpontaneousReplyCooldownMs ?? 600_000) / 60_000).toFixed(4))));
+    if (typeof next.larkRuntimeControls?.taskOrchestrationMaxGlobalConcurrency === "number") {
+      setTaskMaxGlobal(String(next.larkRuntimeControls.taskOrchestrationMaxGlobalConcurrency));
+    }
+    if (typeof next.larkRuntimeControls?.taskOrchestrationMaxPerEngineConcurrency === "number") {
+      setTaskMaxPerEngine(String(next.larkRuntimeControls.taskOrchestrationMaxPerEngineConcurrency));
+    }
     if (refresh) void loadSupportingData(next.setupComplete, true);
   };
 
@@ -224,6 +232,41 @@ export function SettingsPage() {
       setSettings(current => current?.larkRuntimeControls
         ? { ...current, larkRuntimeControls: { ...current.larkRuntimeControls, [key]: value } } : current);
       setNotice("飞书设置已保存。");
+    } catch (err) {
+      setError(String(err));
+      const latest = await api.settings().catch(() => null);
+      setSettings(current => current && { ...current, larkRuntimeControls: latest?.larkRuntimeControls });
+    } finally { setSaving(false); }
+  };
+
+  const saveTaskOrchestrationConcurrency = async () => {
+    const nextGlobal = Number(taskMaxGlobal);
+    const nextPerEngine = Number(taskMaxPerEngine);
+    if (saving || !Number.isInteger(nextGlobal) || !Number.isInteger(nextPerEngine)
+      || nextGlobal < 1 || nextGlobal > 32 || nextPerEngine < 1 || nextPerEngine > 16 || nextPerEngine > nextGlobal) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const confirmed = await api.updateLarkRuntimeControls({
+        taskOrchestrationMaxGlobalConcurrency: nextGlobal,
+        taskOrchestrationMaxPerEngineConcurrency: nextPerEngine
+      });
+      if (confirmed.taskOrchestrationMaxGlobalConcurrency !== nextGlobal
+        || confirmed.taskOrchestrationMaxPerEngineConcurrency !== nextPerEngine) {
+        throw new Error("委托并发上限未确认，请刷新后核对。");
+      }
+      setSettings(current => current?.larkRuntimeControls
+        ? {
+            ...current,
+            larkRuntimeControls: {
+              ...current.larkRuntimeControls,
+              taskOrchestrationMaxGlobalConcurrency: nextGlobal,
+              taskOrchestrationMaxPerEngineConcurrency: nextPerEngine
+            }
+          }
+        : current);
+      setNotice("委托任务并发上限已保存。");
     } catch (err) {
       setError(String(err));
       const latest = await api.settings().catch(() => null);
@@ -717,6 +760,30 @@ export function SettingsPage() {
           <SettingToggle checked={larkControls?.taskOrchestrationGlobalEnabled === true}
             disabled={saving || typeof larkControls?.taskOrchestrationGlobalEnabled !== "boolean" || (larkControls.taskOrchestrationEnabled !== true && !larkControls.taskOrchestrationGlobalEnabled)}
             label="全局派工（群聊与私聊）" onChange={checked => void updateLarkControl("taskOrchestrationGlobalEnabled", checked)} />
+          <div className="settingsField">
+            <label htmlFor="taskOrchestrationMaxGlobalConcurrency">委托任务并发上限</label>
+            <p className="subtle">后台委托 Worker 全局并发（1-32）与单引擎并发（1-16，且不超过全局上限），保存后实时生效。</p>
+            <div className="inlineControl">
+              <span>全局</span>
+              <input id="taskOrchestrationMaxGlobalConcurrency" type="number" min={1} max={32} step={1}
+                disabled={saving || typeof larkControls?.taskOrchestrationMaxGlobalConcurrency !== "number"}
+                value={taskMaxGlobal} onChange={event => setTaskMaxGlobal(event.target.value)} />
+              <span>单引擎</span>
+              <input id="taskOrchestrationMaxPerEngineConcurrency" type="number" min={1} max={16} step={1}
+                disabled={saving || typeof larkControls?.taskOrchestrationMaxPerEngineConcurrency !== "number"}
+                value={taskMaxPerEngine} onChange={event => setTaskMaxPerEngine(event.target.value)} />
+              <button type="button" disabled={
+                saving
+                || typeof larkControls?.taskOrchestrationMaxGlobalConcurrency !== "number"
+                || typeof larkControls?.taskOrchestrationMaxPerEngineConcurrency !== "number"
+                || !Number.isInteger(Number(taskMaxGlobal)) || !Number.isInteger(Number(taskMaxPerEngine))
+                || Number(taskMaxGlobal) < 1 || Number(taskMaxGlobal) > 32
+                || Number(taskMaxPerEngine) < 1 || Number(taskMaxPerEngine) > 16
+                || Number(taskMaxPerEngine) > Number(taskMaxGlobal)
+              } onClick={() => void saveTaskOrchestrationConcurrency()}>保存并发</button>
+            </div>
+            {typeof larkControls?.taskOrchestrationMaxGlobalConcurrency !== "number" && <p className="subtle" role="status">当前 Lark Agent 尚未提供动态并发配置。</p>}
+          </div>
           <SettingToggle checked={larkControls?.interimRepliesEnabled === true}
             disabled={saving || typeof larkControls?.interimRepliesEnabled !== "boolean"}
             label="发送过程回复" onChange={checked => void updateLarkControl("interimRepliesEnabled", checked)} />

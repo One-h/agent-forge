@@ -21,6 +21,8 @@ export const larkRuntimeSettingsSchema = z.object({
   turnAutoApprovalNotificationsEnabled: z.boolean(),
   ownerMessageFastPathEnabled: z.boolean(),
   taskOrchestrationGlobalEnabled: z.boolean(),
+  taskOrchestrationMaxGlobalConcurrency: z.number().int().min(1).max(32),
+  taskOrchestrationMaxPerEngineConcurrency: z.number().int().min(1).max(16),
   executionReceiptsEnabled: z.boolean(),
   codexModel: model,
   reasoningEffort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]),
@@ -53,7 +55,9 @@ export const larkRuntimeControlPatchSchema = larkRuntimeSettingsSchema.pick({
   interimRepliesEnabled: true,
   turnAutoApprovalNotificationsEnabled: true,
   ownerMessageFastPathEnabled: true,
-  taskOrchestrationGlobalEnabled: true
+  taskOrchestrationGlobalEnabled: true,
+  taskOrchestrationMaxGlobalConcurrency: true,
+  taskOrchestrationMaxPerEngineConcurrency: true
 }).partial();
 type RuntimeSettingKey = keyof RuntimeSettingsPatch;
 type LarkSettingKey = Extract<keyof AppSettings, `lark${string}`>;
@@ -108,12 +112,18 @@ function settingsRecord(remote: unknown): Record<string, unknown> {
 export function readLarkRuntimeControls(remote: unknown) {
   const values = settingsRecord(remote);
   const flag = (key: string) => typeof values[key] === "boolean" ? values[key] as boolean : null;
+  const intRange = (key: string, min: number, max: number) => {
+    const n = values[key];
+    return typeof n === "number" && Number.isInteger(n) && n >= min && n <= max ? n : null;
+  };
   return {
     interimRepliesEnabled: flag("interimRepliesEnabled"),
     turnAutoApprovalNotificationsEnabled: flag("turnAutoApprovalNotificationsEnabled"),
     ownerMessageFastPathEnabled: flag("ownerMessageFastPathEnabled"),
     taskOrchestrationGlobalEnabled: flag("taskOrchestrationGlobalEnabled"),
     taskOrchestrationEnabled: flag("taskOrchestrationEnabled"),
+    taskOrchestrationMaxGlobalConcurrency: intRange("taskOrchestrationMaxGlobalConcurrency", 1, 32),
+    taskOrchestrationMaxPerEngineConcurrency: intRange("taskOrchestrationMaxPerEngineConcurrency", 1, 16),
     ownerApproverConfigured: typeof values.approverId === "string" ? Boolean(values.approverId.trim()) : null
   };
 }
@@ -190,6 +200,15 @@ export async function syncLarkRuntimeSettings(
   catch { throw failure("Lark Agent runtime settings are unavailable"); }
   if (patch.taskOrchestrationGlobalEnabled === true && current.taskOrchestrationEnabled !== true) {
     throw failure("Lark Agent has not loaded the task orchestration module", 409);
+  }
+  if (patch.taskOrchestrationMaxGlobalConcurrency !== undefined || patch.taskOrchestrationMaxPerEngineConcurrency !== undefined) {
+    const nextGlobal = patch.taskOrchestrationMaxGlobalConcurrency
+      ?? (typeof current.taskOrchestrationMaxGlobalConcurrency === "number" ? current.taskOrchestrationMaxGlobalConcurrency : undefined);
+    const nextPerEngine = patch.taskOrchestrationMaxPerEngineConcurrency
+      ?? (typeof current.taskOrchestrationMaxPerEngineConcurrency === "number" ? current.taskOrchestrationMaxPerEngineConcurrency : undefined);
+    if (nextGlobal !== undefined && nextPerEngine !== undefined && nextPerEngine > nextGlobal) {
+      throw failure("单引擎并发上限不能超过全局并发上限", 400);
+    }
   }
   const previous: RuntimeSettingsPatch = {};
   const defaultOwnerAssist = patch.ownerMentionAssistEnabled === false && patch.ownerMentionAssistOwnerId === "";

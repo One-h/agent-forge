@@ -3403,7 +3403,8 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   await app.register(issueRoutes);
   const local = getAppSettings();
   let remote: Record<string, unknown> = {
-    ...completeLarkRuntimeSettings(), turnAutoApprovalNotificationsEnabled: true, taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false
+    ...completeLarkRuntimeSettings(), turnAutoApprovalNotificationsEnabled: true, taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false,
+    taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3
   };
   const calls: string[] = [];
   const writes: Array<Record<string, unknown>> = [];
@@ -3422,7 +3423,14 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   const controls = async () => (await app.inject("/api/settings")).json().larkRuntimeControls;
   try {
     assert.deepEqual(await controls(), { interimRepliesEnabled: true, turnAutoApprovalNotificationsEnabled: true, ownerMessageFastPathEnabled: true,
-      taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false, ownerApproverConfigured: true });
+      taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false,
+      taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3, ownerApproverConfigured: true });
+    assert.equal((await patch({ taskOrchestrationMaxGlobalConcurrency: 4, taskOrchestrationMaxPerEngineConcurrency: 6 })).statusCode, 400);
+    const savedConcurrency = await patch({ taskOrchestrationMaxGlobalConcurrency: 10, taskOrchestrationMaxPerEngineConcurrency: 4 });
+    assert.equal(savedConcurrency.statusCode, 200, savedConcurrency.body);
+    assert.equal((await controls()).taskOrchestrationMaxGlobalConcurrency, 10);
+    assert.equal((await controls()).taskOrchestrationMaxPerEngineConcurrency, 4);
+    writes.length = 0;
     assert.equal((await patch({})).statusCode, 400);
     assert.equal((await patch({ trustedExecutionEnabled: true })).statusCode, 400);
     assert.equal((await app.inject({ method: "PATCH", url: "/api/lark/runtime-controls",

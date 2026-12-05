@@ -197,8 +197,14 @@ export type Settings = {
 };
 
 export type LarkWritableRuntimeControl = "interimRepliesEnabled" | "ownerMessageFastPathEnabled" | "taskOrchestrationGlobalEnabled" | "turnAutoApprovalNotificationsEnabled";
+export type LarkRuntimeControlPatch = Partial<Record<LarkWritableRuntimeControl, boolean>> & {
+  taskOrchestrationMaxGlobalConcurrency?: number;
+  taskOrchestrationMaxPerEngineConcurrency?: number;
+};
 export type LarkRuntimeControls = Record<LarkWritableRuntimeControl, boolean | null> & {
   taskOrchestrationEnabled: boolean | null;
+  taskOrchestrationMaxGlobalConcurrency: number | null;
+  taskOrchestrationMaxPerEngineConcurrency: number | null;
   ownerApproverConfigured: boolean | null;
 };
 
@@ -755,8 +761,8 @@ export const api = {
   settings: () => request<Settings>("/api/settings"),
   runtimeStatus: () => readTogether<ForgeRuntimeStatus>("/api/runtime-status"),
   larkModels: () => readTogether<{ models: LarkCodexModel[] }>("/api/lark/models"),
-  updateLarkRuntimeControls: (patch: Partial<Record<LarkWritableRuntimeControl, boolean>>) =>
-    request<Partial<Record<LarkWritableRuntimeControl, boolean>>>("/api/lark/runtime-controls", {
+  updateLarkRuntimeControls: (patch: LarkRuntimeControlPatch) =>
+    request<LarkRuntimeControlPatch>("/api/lark/runtime-controls", {
       method: "PATCH", body: JSON.stringify(patch)
     }),
   updateSettings: (patch: Partial<Settings["appSettings"]>) =>
