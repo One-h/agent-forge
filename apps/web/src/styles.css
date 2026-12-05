@@ -440,46 +440,115 @@ button.approvalRow:hover { background: var(--color-bg-panel-hover); }
 .approvalDetail pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .approvalDetail dd { min-width: 0; overflow-wrap: anywhere; }
 
-.larkTaskToolbar { flex-wrap: wrap; }
-.larkTaskToolbar select { width: auto; }
-.larkTaskTableWrap {
+.larkTasksPage { min-width: 0; }
+.larkTaskToolbar { flex-wrap: wrap; gap: var(--space-3); }
+.larkTaskStatusFilter {
+  position: relative;
+  display: grid;
+  align-items: center;
   min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
+  color: var(--color-text-muted);
+}
+.larkTaskStatusFilter svg { position: absolute; left: var(--space-5); pointer-events: none; }
+.larkTaskStatusFilter select { width: auto; min-width: 148px; padding-left: 34px; }
+.larkTaskPanel {
+  min-width: 0;
   border: 1px solid var(--color-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--color-bg-panel);
 }
-.larkTaskTable { min-width: 540px; width: 100%; border-collapse: collapse; table-layout: fixed; }
-.larkTaskTable :is(th, td) { text-align: left; padding: var(--space-3); overflow-wrap: anywhere; }
-.larkTaskTable th { background: var(--color-bg-table-head); color: var(--color-text-muted); font-size: var(--text-sm); }
-.larkTaskTable th:nth-child(1) { width: 46%; }
-.larkTaskTable th:nth-child(2) { width: 18%; }
-.larkTaskTable th:nth-child(3) { width: 17%; }
-.larkTaskTable td { vertical-align: top; border-top: 1px solid var(--color-border-subtle); }
-.larkTaskTable td small { display: block; margin-top: var(--space-1); }
-.larkTaskLink {
+.larkTaskList { list-style: none; margin: 0; padding: 0; }
+.larkTaskList li + li { border-top: 1px solid var(--color-border-subtle); }
+.larkTaskRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(92px, .27fr) minmax(96px, .24fr) minmax(112px, .30fr) 16px;
+  gap: var(--space-6);
+  align-items: center;
+  padding: var(--space-5) var(--space-6);
+  font-size: var(--text-md);
+}
+.larkTaskListHeader {
+  background: var(--color-bg-table-head);
+  border-bottom: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.larkTaskLink { min-height: 70px; color: var(--color-text); text-decoration: none; }
+.larkTaskLink:hover { color: var(--color-text); background: var(--color-bg-panel-hover); }
+.larkTaskLink[aria-current="page"] { background: var(--color-bg-selected); }
+.larkTaskLink:focus-visible { outline-offset: -2px; }
+.larkTaskList li:last-child .larkTaskLink { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.larkTaskSummary, .larkTaskEngine { display: grid; min-width: 0; gap: var(--space-1); }
+.larkTaskSummary strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-weight: 600;
+  overflow-wrap: anywhere;
+  font-weight: 650;
 }
+.larkTaskRow small, .larkTaskTime, .larkTaskChevron { color: var(--color-text-muted); }
+.larkTaskRow small { font-size: var(--text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.larkTaskEngine > span { overflow-wrap: anywhere; font-weight: 600; }
+.larkTaskTime { font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.larkTaskEmpty.emptyState { display: grid; justify-items: center; align-content: center; gap: var(--space-3); min-height: 124px; }
 .larkTaskDetail { overflow-wrap: anywhere; }
-.larkTaskDetail h3 { margin-bottom: var(--space-2); }
-.larkTaskText { white-space: pre-wrap; margin: 0 0 var(--space-2); }
-.larkTaskSource { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.larkTaskSectionHeading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+.larkTaskSectionHeading h3 { margin: 0; }
+.larkTaskText { white-space: pre-wrap; line-height: 1.65; margin: 0; }
+.larkTaskGoal { font-size: var(--text-lg); font-weight: 550; }
+.larkTaskMeta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-sm);
+}
+.larkTaskMeta > div { display: grid; gap: var(--space-1); }
+.larkTaskMeta dt, .larkTaskStages dt, .larkTaskStages small { color: var(--color-text-muted); }
+.larkTaskMeta dd, .larkTaskStages dd { margin: 0; min-width: 0; }
+.larkTaskDetailSection { border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-6); }
+.larkTaskDetailSection h3 { margin-bottom: var(--space-3); }
 .larkTaskStages {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
-  gap: var(--space-3);
-  padding-block: var(--space-3);
-  border-block: 1px solid var(--color-border-subtle);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  background: var(--color-bg-inset);
+  border-radius: var(--radius-md);
 }
-.larkTaskStages > div { display: grid; min-width: 0; justify-items: start; align-content: start; gap: var(--space-1); }
+.larkTaskStages > div { display: grid; min-width: 0; align-content: start; gap: var(--space-2); padding: var(--space-5); }
+.larkTaskStages > div + div { border-left: 1px solid var(--color-border-subtle); }
+.larkTaskStages dt { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.larkTaskStages dt svg { flex: none; }
+.larkTaskStages dd { display: grid; justify-items: start; gap: var(--space-1); }
+.larkTaskStages small { font-size: var(--text-sm); }
 .larkTaskRecords { list-style: none; margin: 0; padding: 0; }
-.larkTaskRecords > li { display: grid; gap: var(--space-1); padding-block: var(--space-2); border-top: 1px solid var(--color-border-subtle); }
+.larkTaskRecords > li { display: grid; gap: var(--space-1); padding-block: var(--space-3); }
+.larkTaskRecords > li + li, .larkTaskText + .larkTaskRecords { border-top: 1px solid var(--color-border-subtle); }
+.larkTaskText + .larkTaskRecords { margin-top: var(--space-5); }
 .larkTaskRecords > li > :is(span, a) { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+
+@media (max-width: 880px) {
+  .larkTaskListHeader { display: none; }
+  .larkTaskLink {
+    grid-template-columns: minmax(0, 1fr) auto 16px;
+    grid-template-areas: "summary summary arrow" "engine status arrow" "time status arrow";
+    gap: var(--space-1) var(--space-3);
+  }
+  .larkTaskSummary { grid-area: summary; margin-bottom: var(--space-2); }
+  .larkTaskEngine { grid-area: engine; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
+  .larkTaskRowStatus { grid-area: status; justify-self: end; }
+  .larkTaskTime { grid-area: time; }
+  .larkTaskChevron { grid-area: arrow; }
+  .larkTaskList li:first-child .larkTaskLink { border-start-start-radius: var(--radius-md); border-start-end-radius: var(--radius-md); }
+}
+
+@media (max-width: 480px) {
+  .larkTaskStages { grid-template-columns: minmax(0, 1fr); }
+  .larkTaskStages > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .larkTaskStages > div + div { border-left: 0; border-top: 1px solid var(--color-border-subtle); }
+}
 
 .navLabel {
   overflow: hidden;

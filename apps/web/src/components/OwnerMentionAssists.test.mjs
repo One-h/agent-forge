@@ -11,6 +11,9 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     const aliases = {
       "../api": new URL("../api.ts", import.meta.url).href,
+      "./InboxRecord": new URL("./InboxRecord.tsx", import.meta.url).href,
+      "./LarkWorkspaceHeader": new URL("./LarkWorkspaceHeader.tsx", import.meta.url).href,
+      "../components/InboxRecord": new URL("./InboxRecord.tsx", import.meta.url).href,
       "../components/OwnerMentionAssists": new URL("./OwnerMentionAssists.tsx", import.meta.url).href,
       "../components/LarkWorkspaceHeader": new URL("./LarkWorkspaceHeader.tsx", import.meta.url).href
     };
@@ -18,7 +21,7 @@ registerHooks({
   },
   load(url, context, nextLoad) {
   if (url === new URL("../pages/personalInbox.css", import.meta.url).href) return { format: "module", source: "", shortCircuit: true };
-  if (["./OwnerMentionAssists.tsx", "./LarkWorkspaceHeader.tsx", "../pages/PersonalInbox.tsx"].some(file => url === new URL(file, import.meta.url).href)) {
+  if (["./OwnerMentionAssists.tsx", "./LarkWorkspaceHeader.tsx", "./InboxRecord.tsx", "../pages/PersonalInbox.tsx"].some(file => url === new URL(file, import.meta.url).href)) {
     const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
     });
@@ -27,7 +30,7 @@ registerHooks({
   return nextLoad(url, context);
 } });
 const { OwnerMentionAssistMessage } = await import("./OwnerMentionAssists.tsx");
-const { PersonalInboxPage } = await import("../pages/PersonalInbox.tsx");
+const { InboxMessage, PersonalInboxPage } = await import("../pages/PersonalInbox.tsx");
 const item = {
   id: 7, lark_message_id: 7, owner_id: "ou_owner", decision: "owner_required", status: "needs_owner",
   reason: "Need confirmation", question: "Confirm reply?", draft: "Proposed reply", version: 3,
@@ -80,4 +83,18 @@ test("ready is already confirmed and an active native turn cannot be reviewed", 
 test("personal inbox keeps the assist section independent even before the old snapshot loads", () => {
   const html = renderToStaticMarkup(createElement(PersonalInboxPage));
   assert.match(html, /个人收件箱/); assert.match(html, /群聊协同待确认/); assert.match(html, /正在加载群聊协同/);
+});
+
+test("inbox rows keep reading and reply actions separate, without exposing a send action for sent messages", () => {
+  const message = { id: 9, chatType: "p2p", chatName: "", senderName: "Example sender", content: "Read this message",
+    sourceTime: "2026-01-01 10:00", status: "needs_owner", draft: "Reply draft", summary: "", question: "", error: null, version: 1 };
+  const html = renderToStaticMarkup(createElement(InboxMessage, { message, onAction: () => {}, busy: false }));
+  const summary = html.match(/<summary[^>]*>.*?<\/summary>/)?.[0] ?? "";
+  assert.match(summary, /Example sender.*Read this message.*需要你确认/);
+  assert.doesNotMatch(summary, /<button|<textarea|Reply draft/);
+  assert.match(html, /<textarea[^>]*>Reply draft<\/textarea>/);
+  assert.match(html, /确认以我身份回复/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(InboxMessage, {
+    message: { ...message, status: "sent" }, onAction: () => {}, busy: false
+  })), /<textarea|确认以我身份回复/);
 });

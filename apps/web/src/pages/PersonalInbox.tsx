@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Inbox, RefreshCw, Send, Pause, Play, Check } from "lucide-react";
+import { Inbox, Send, Pause, Play, Check } from "lucide-react";
 import { OwnerMentionAssists } from "../components/OwnerMentionAssists";
-import { LarkWorkspaceHeader } from "../components/LarkWorkspaceHeader";
+import { InboxRecord } from "../components/InboxRecord";
+import { LarkRefreshButton, LarkWorkspaceHeader } from "../components/LarkWorkspaceHeader";
 import "./personalInbox.css";
 
 type Message = { id: number; chatType: string; chatName: string; senderName: string; content: string; sourceTime: string;
@@ -18,55 +19,78 @@ async function request<T>(url: string, method = "GET", body?: unknown): Promise<
   if (!response.ok) throw new Error(value.error ?? "请求失败");
   return value;
 }
-function InboxMessage({ message, onAction, busy }: { message: Message; onAction: (message: Message, action: string, text: string) => void; busy: boolean }) {
+export function InboxMessage({ message, onAction, busy }: { message: Message; onAction: (message: Message, action: string, text: string) => void; busy: boolean }) {
   const [draft, setDraft] = useState(message.draft);
   useEffect(() => setDraft(message.draft), [message.id, message.draft]);
   const editable = ["needs_owner", "ready", "awaiting_auth"].includes(message.status);
-  return <article className="personalInboxMessage">
-    <div className="personalInboxMessageHeader"><strong>{message.senderName}</strong><span className="subtle">{message.chatType === "group" ? `群里 @你 · ${message.chatName}` : "个人私聊"}</span>
-      <span className={`inboxState ${message.status}`}>{labels[message.status] ?? message.status}</span></div>
-    <div className="subtle">#{message.id} · {message.sourceTime}</div>
-    <p className="personalInboxContent">{message.content}</p>
-    {message.summary && <p className="subtle">{message.summary}</p>}
+  const source = message.chatType === "group" ? message.chatName || "群聊" : "个人私聊";
+  return <InboxRecord title={message.senderName || source} meta={[source, message.sourceTime].filter(Boolean).join(" · ")}
+    preview={message.content} status={message.status} label={labels[message.status] ?? message.status}>
+    <div className="inboxOriginal"><small className="muted">原消息 #{message.id}</small><p className="personalInboxContent">{message.content}</p></div>
+    {message.summary && <p className="muted personalInboxContent">{message.summary}</p>}
     {message.question && <p className="inboxQuestion">{message.question}</p>}
     {message.error && <p role="status" className="inboxWarning">{message.error}</p>}
     {editable ? <><label className="inboxDraftLabel">回复草稿<textarea value={draft} onChange={event => setDraft(event.target.value)} maxLength={2000} rows={3} /></label>
-      <div className="actionGroup"><button disabled={busy || !draft.trim()} onClick={() => onAction(message, "send", draft)}><Send size={15} />确认以我身份回复</button>
-        <button className="ghostButton" disabled={busy} onClick={() => onAction(message, "dismiss", "")}><Check size={15} />标记已处理</button></div>
-      <p className="subtle">发送会注明“小龙的助手龙小祝代为回复”，并先检查你是否已经亲自回复。</p></>
+      <div className="inboxActions"><button type="button" className="primaryButton" disabled={busy || !draft.trim()} onClick={() => onAction(message, "send", draft)}><Send size={15} aria-hidden="true" />确认以我身份回复</button>
+        <button type="button" className="ghostButton" disabled={busy} onClick={() => onAction(message, "dismiss", "")}><Check size={15} aria-hidden="true" />标记已处理</button></div>
+      <p className="muted inboxActionNote">发送会注明“小龙的助手龙小祝代为回复”，并先检查你是否已经亲自回复。</p></>
       : message.draft && <p className="personalInboxContent">回复：{message.draft}</p>}
-  </article>;
+  </InboxRecord>;
 }
 export function PersonalInboxPage() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("attention");
-  const load = async () => setSnapshot(await request<Snapshot>(""));
+  const load = async () => { setSnapshot(await request<Snapshot>("")); setLoadError(""); };
   useEffect(() => {
-    void load().catch(error => setError(String(error)));
-    const timer = window.setInterval(() => { if (!document.hidden) void load().catch(error => setError(String(error))); }, 10_000);
+    const poll = () => void load().catch(error => setLoadError(String(error)));
+    poll();
+    const timer = window.setInterval(() => { if (!document.hidden) poll(); }, 10_000);
     return () => window.clearInterval(timer);
   }, []);
   const perform = async (action: () => Promise<unknown>) => {
     setBusy(true); setError(""); try { await action(); await load(); } catch (error) { setError(String(error)); } finally { setBusy(false); }
   };
   const status = snapshot?.status;
-  const messages = snapshot?.messages.filter(message => filter === "all" || !["sent", "dismissed", "owner_replied"].includes(message.status)) ?? [];
-  return <section className="pageStack">
+  const pending = snapshot?.messages.filter(message => !["sent", "dismissed", "owner_replied"].includes(message.status)) ?? [];
+  const messages = filter === "all" ? snapshot?.messages ?? [] : pending;
+  return <section className="pageStack personalInboxPage">
     <LarkWorkspaceHeader title="个人收件箱" icon={<Inbox size={18} />} actions={<>
-      <button className="iconButton" title="立即同步" aria-label="立即同步" type="button" disabled={busy} onClick={() => void perform(() => request("/sync", "POST", {}))}><RefreshCw size={16} aria-hidden="true" /></button>
+      <LarkRefreshButton label="立即同步" disabled={busy || !status} onClick={() => void perform(() => request("/sync", "POST", {}))} />
       <button className={status?.enabled ? "ghostButton" : "primaryButton"} type="button" disabled={busy || !status} onClick={() => void perform(() => request("", "PATCH", { enabled: !status?.enabled }))}>{status?.enabled ? <Pause size={16} /> : <Play size={16} />}{status?.enabled ? "暂停接收" : "开启接收"}</button>
     </>} />
     {error && <p role="alert" className="inboxWarning">{error}</p>}
-    <div className="personalInboxStatus"><span>{status?.enabled ? status.busy ? "同步处理中" : "已开启 · 每分钟同步" : "未开启"}</span>
-      <span>{status?.canSend ? "本人发送授权已就绪" : "以本人身份发送尚待授权"}</span>
-      <span>最近同步：{status?.lastSyncAt ? new Date(status.lastSyncAt).toLocaleString() : "暂无"}</span>
-      <label><input type="checkbox" checked={status?.autoReply ?? true} disabled={busy || !status} onChange={event => void perform(() => request("", "PATCH", { autoReply: event.target.checked }))} />自动回复普通问候</label></div>
+    {loadError && <p role="alert" className="inboxWarning">个人消息加载失败：{loadError}</p>}
+    <dl className="personalInboxStatus" aria-label="收件箱状态">
+      <div><dt>消息接收</dt><dd><span className={`badge ${status?.busy ? "running" : status?.enabled ? "done" : "neutral"}`}>
+        {status ? status.enabled ? status.busy ? "同步中" : "已开启" : "未开启" : "待载入"}</span></dd></div>
+      <div><dt>本人发送授权</dt><dd><span className={`badge ${status?.canSend ? "done" : status ? "stale" : "neutral"}`}>
+        {status ? status.canSend ? "已就绪" : "待授权" : "待载入"}</span></dd></div>
+      <div><dt>最近同步</dt><dd>{status?.lastSyncAt ? <time dateTime={status.lastSyncAt}>{new Date(status.lastSyncAt).toLocaleString("zh-CN")}</time> : "—"}</dd></div>
+      <div><dt>自动回复普通问候</dt><dd><label className="toggleRow inboxGreetingToggle">
+        <input aria-label="自动回复普通问候" type="checkbox" role="switch" checked={status?.autoReply === true} disabled={busy || !status}
+          onChange={event => void perform(() => request("", "PATCH", { autoReply: event.target.checked }))} />
+        <span className="toggleTrack" aria-hidden="true" /><span>{status ? status.autoReply ? "已开启" : "已关闭" : "待载入"}</span>
+      </label></dd></div>
+    </dl>
     {status?.lastError && <p role="alert" className="inboxWarning">同步异常：{status.lastError}</p>}
-    <div className="actionGroup"><button className={filter === "attention" ? "" : "ghostButton"} onClick={() => setFilter("attention")}>待处理</button><button className={filter === "all" ? "" : "ghostButton"} onClick={() => setFilter("all")}>全部记录</button></div>
-    {!messages.length && <div className="emptyState">{status?.enabled ? "还没有待处理的新消息。首次开启只采集之后的新消息，不自动处理历史记录。" : "开启后，将个人私聊和群里 @你的消息收进这里。"}</div>}
-    {messages.map(message => <InboxMessage key={message.id} message={message} busy={busy} onAction={(message, action, text) => void perform(() => request(`/${message.id}/decision`, "POST", { action, text, version: message.version }))} />)}
+    <section className="inboxSection" aria-labelledby="personal-messages">
+      <div className="inboxSectionHeading"><h3 id="personal-messages">个人消息</h3><span className="muted">{snapshot ? `${messages.length} 条` : "—"}</span></div>
+      <div className="segmentedControl" role="group" aria-label="个人消息筛选">
+        <button type="button" className={filter === "attention" ? "active" : ""} aria-pressed={filter === "attention"} onClick={() => setFilter("attention")}>待处理</button>
+        <button type="button" className={filter === "all" ? "active" : ""} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部记录</button>
+      </div>
+      <div className="inboxRecords">
+        {!snapshot && !loadError && <div className="emptyState inboxEmpty" role="status">正在加载个人消息…</div>}
+        {!snapshot && loadError && <div className="emptyState inboxEmpty"><button type="button" className="ghostButton" disabled={busy} onClick={() => void perform(load)}>重试加载</button></div>}
+        {snapshot && !messages.length && <div className="emptyState inboxEmpty">
+          <Inbox size={20} aria-hidden="true" /><span>{filter === "all" ? "暂无消息记录" : status?.enabled ? "暂无待处理消息" : "收件箱未开启"}</span>
+        </div>}
+        {messages.map(message => <InboxMessage key={message.id} message={message} busy={busy} onAction={(message, action, text) => void perform(() => request(`/${message.id}/decision`, "POST", { action, text, version: message.version }))} />)}
+      </div>
+    </section>
     <OwnerMentionAssists />
   </section>;
 }
