@@ -21,7 +21,8 @@ registerHooks({
   },
   load(url, context, nextLoad) {
   if (url === new URL("../pages/personalInbox.css", import.meta.url).href) return { format: "module", source: "", shortCircuit: true };
-  if (["./OwnerMentionAssists.tsx", "./LarkWorkspaceHeader.tsx", "./InboxRecord.tsx", "../pages/PersonalInbox.tsx"].some(file => url === new URL(file, import.meta.url).href)) {
+  if (["./OwnerMentionAssists.tsx", "./LarkWorkspaceHeader.tsx", "./InboxRecord.tsx", "../pages/PersonalInbox.tsx",
+    "../pages/GroupPrivacy.tsx", "../pages/AgentMessaging.tsx"].some(file => url === new URL(file, import.meta.url).href)) {
     const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
     });
@@ -31,6 +32,8 @@ registerHooks({
 } });
 const { OwnerMentionAssistMessage } = await import("./OwnerMentionAssists.tsx");
 const { InboxMessage, PersonalInboxPage } = await import("../pages/PersonalInbox.tsx");
+const { GroupPrivacyReview } = await import("../pages/GroupPrivacy.tsx");
+const { AgentReplyRecord } = await import("../pages/AgentMessaging.tsx");
 const item = {
   id: 7, lark_message_id: 7, owner_id: "ou_owner", decision: "owner_required", status: "needs_owner",
   reason: "Need confirmation", question: "Confirm reply?", draft: "Proposed reply", version: 3,
@@ -97,4 +100,33 @@ test("inbox rows keep reading and reply actions separate, without exposing a sen
   assert.doesNotMatch(renderToStaticMarkup(createElement(InboxMessage, {
     message: { ...message, status: "sent" }, onAction: () => {}, busy: false
   })), /<textarea|确认以我身份回复/);
+});
+
+test("privacy review keeps publication and company actions out of the preview and gated by protection and category", () => {
+  const request = { id: 4, chatId: "oc_example", content: "Example request", identity: "bot", category: "company",
+    status: "needs_owner", draft: "Proposed reply", reason: "", error: null, version: 2, operationJson: null, operationOutput: null };
+  const review = (row, enabled) => renderToStaticMarkup(createElement(GroupPrivacyReview, { row, enabled, roots: ["/example"], busy: false, act: () => {} }));
+  const active = review(request, true);
+  assert.match(active, /<summary[^>]*>.*Example request.*等待你确认/);
+  assert.doesNotMatch(active.match(/<summary[^>]*>.*?<\/summary>/)?.[0] ?? "", /<button|<textarea/);
+  assert.match(active, /确认文本并发回原群/);
+  assert.match(active, /批准并执行上述单次操作/);
+  assert.doesNotMatch(review(request, false), /确认文本并发回原群|批准并执行上述单次操作/);
+  assert.doesNotMatch(review({ ...request, category: "personal" }, true), /批准并执行上述单次操作/);
+  assert.doesNotMatch(review({ ...request, status: "sent" }, true), /确认文本并发回原群|批准并执行上述单次操作/);
+});
+
+test("routed reply previews are read-only and delivered replies do not offer reassignment", () => {
+  const reply = { id: 6, payload: JSON.stringify({ senderName: "Example sender", content: "Reply preview", chatName: "Example chat" }),
+    candidates: "[]", outreachId: null, status: "needs_owner", error: null, version: 1 };
+  const record = value => renderToStaticMarkup(createElement(AgentReplyRecord, {
+    reply: value, outreaches: [], busy: false, perform: () => {}
+  }));
+  const waiting = record(reply);
+  const summary = waiting.match(/<summary[^>]*>.*?<\/summary>/)?.[0] ?? "";
+  assert.match(summary, /Reply preview.*请确认所属任务/);
+  assert.doesNotMatch(summary, /<button|<select/);
+  assert.match(waiting, /<button[^>]*disabled[^>]*>.*确认归属并投递/);
+  assert.doesNotMatch(record({ ...reply, status: "delivered" }), /<select|确认归属并投递/);
+  assert.match(record({ ...reply, status: "delivery_unknown" }), /确认需要重新投递/);
 });
