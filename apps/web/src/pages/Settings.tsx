@@ -4,6 +4,7 @@ import { CheckCircle2, Download, FileText, FolderGit2, HardDrive, History, KeyRo
 import { api, type LarkCodexModel, type LarkWritableRuntimeControl, type LaunchAgentStatus, type LocalAuditEvent, type LocalBackup, type LocalDataUsage, type LocalDiagnostic, type LocalRepository, type PromptKey, type PromptSettings, type RuntimeConfig, type Settings } from "../api";
 import { CompanyScopeSettings } from "../components/CompanyScopeSettings";
 import { ApprovalPromptSettings } from "../components/ApprovalPromptSettings";
+import { LarkEngineControlPanel } from "../components/LarkEngineControlPanel";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { statusText } from "../i18n";
 import { usePersistentState } from "../usePersistentState";
@@ -884,8 +885,10 @@ export function SettingsPage() {
           </div>
         </div>}
 
+        {isLarkArea("models") && <LarkEngineControlPanel />}
+
         {isLarkArea("models") && <div className="panel">
-          <h3>会话模型</h3>
+          <h3>Codex 默认模型与思考等级</h3>
           <div className="settingsField">
             <label htmlFor="larkCodexModel">飞书会话模型</label>
             <p className="subtle">后续飞书消息使用当前模型；进行中的回合不变。</p>

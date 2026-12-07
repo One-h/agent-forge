@@ -108,7 +108,7 @@ export function LarkMessageList() {
   const [showIdentity, setShowIdentity] = useState(false);
   const chatTitleRef = useRef<HTMLHeadingElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [personaChat, setPersonaChat] = useState<{ chatId: string; chatType: "group" | "p2p"; title: string } | null>(null);
+  const [personaChat, setPersonaChat] = useState<{ chatId: string; chatType: "group" | "p2p"; contactId?: string; title: string } | null>(null);
   const [messages, setMessages] = useState<LarkMessageListItem[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState("");
@@ -353,7 +353,7 @@ export function LarkMessageList() {
               <div className="conversationHeaderActions">
                 <button type="button" className="iconButton" title="会话信息" aria-label="会话信息" aria-expanded={showIdentity}
                   aria-controls="lark-conversation-identity" onClick={() => setShowIdentity(value => !value)}><Info size={16} aria-hidden="true" /></button>
-                <button type="button" className="iconButton" title="会话设置" aria-label="会话设置" disabled={!selectedContact.chatId} onClick={() => selectedContact.chatId && setPersonaChat({ chatId: selectedContact.chatId, chatType, title: contactTitle(selectedContact) })}><SlidersHorizontal size={16} aria-hidden="true" /></button>
+                <button type="button" className="iconButton" title="会话设置" aria-label="会话设置" disabled={!selectedContact.chatId} onClick={() => selectedContact.chatId && setPersonaChat({ chatId: selectedContact.chatId, chatType, contactId: chatType === "p2p" ? selectedContact.contactId : undefined, title: contactTitle(selectedContact) })}><SlidersHorizontal size={16} aria-hidden="true" /></button>
               </div>
             </header>
           ) : <div className="conversationDetailHeader placeholder"><span>聊天记录</span></div>}
@@ -400,7 +400,7 @@ export function LarkMessageList() {
       </div>
 
       {selectedMessageId !== null && <LarkMessageDetailDrawer messageId={selectedMessageId} onClose={() => navigate("/lark-messages")} />}
-      {personaChat && <LarkPersonaDrawer key={personaChat.chatId} chatId={personaChat.chatId} chatType={personaChat.chatType} title={personaChat.title} onClose={() => setPersonaChat(null)} onSessionReset={() => void loadContacts()} />}
+      {personaChat && <LarkPersonaDrawer key={`${personaChat.chatId}:${personaChat.contactId ?? ""}`} chatId={personaChat.chatId} chatType={personaChat.chatType} contactId={personaChat.contactId} title={personaChat.title} onClose={() => setPersonaChat(null)} onSessionReset={() => void loadContacts()} />}
     </section>
   );
 }

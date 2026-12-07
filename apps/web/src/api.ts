@@ -423,6 +423,41 @@ export type LarkTaskDetail = LarkTaskSummary & {
 };
 
 export type LarkTopicEngineSelection = { engineId: string; model: string | null };
+export function validLarkExternalModelId(model: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,119}$/.test(model);
+}
+export type LarkAdapterCapabilities = {
+  imageInput: boolean;
+  mcpServers: boolean;
+  sameTurnSteer: boolean;
+  nativeApproval: boolean;
+  restrictedSandbox: boolean;
+  reasoningEffort: boolean;
+  sessionResume: boolean;
+  structuredOutput: boolean;
+};
+export type LarkCapabilityMode = "native" | "l2-universal";
+export type LarkEngineCatalogEntry = {
+  id: string;
+  label: string;
+  driverKind: "codex-app-server" | "acp" | "claude-native" | "cli-stream";
+  dialect?: string;
+  models: string[];
+  capabilities: LarkAdapterCapabilities;
+  capabilityModes?: Partial<Record<keyof LarkAdapterCapabilities, LarkCapabilityMode>>;
+  available: boolean;
+  builtin?: boolean;
+  detail?: string;
+  probe?: { ok: boolean; version?: string; detail?: string };
+};
+export type LarkEnginesCatalog = {
+  defaults: {
+    conversation: LarkTopicEngineSelection;
+    approvalReviewer: LarkTopicEngineSelection;
+    personEvolution?: LarkTopicEngineSelection;
+  };
+  engines: LarkEngineCatalogEntry[];
+};
 export type LarkTopicExecutionSettings = {
   override: LarkTopicEngineSelection | null;
   effective: LarkTopicEngineSelection;
@@ -482,6 +517,145 @@ export type ConversationPersona = {
   updatedAt: string | null;
 };
 export type PersonaInput = Pick<ConversationPersona, "mode" | "name" | "instructions">;
+
+export type PersonFacetDimension = "identity" | "role" | "domain" | "style" | "temperament" | "relationship" | "boundary";
+export type PersonMemoryCategory = "commitment" | "preference" | "project_context" | "milestone";
+export type PersonLockableField = "preferred_address" | "role_title" | "department" | "relationship" | "tone_preference" | "communication_style" | "domain_tags" | "summary";
+export type FamiliarityLevel = "stranger" | "acquaintance" | "familiar" | "close_collaborator";
+
+export type PersonEntity = {
+  openId: string;
+  displayName: string;
+  preferredAddress: string;
+  roleTitle: string;
+  department: string;
+  relationship: string;
+  tonePreference: string;
+  communicationStyle: string;
+  domainTags: string[];
+  summary: string;
+  lockedFields: PersonLockableField[];
+  familiarityLevel: FamiliarityLevel;
+  interactionTurns: number;
+  lastInteractedAt: string | null;
+  lastEvolvedMessageId: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PersonEntityListItem = PersonEntity & {
+  activeFacetCount: number;
+  activeMemoryCount: number;
+};
+
+export type PersonFacet = {
+  id: number;
+  openId: string;
+  dimension: PersonFacetDimension;
+  keySlug: string;
+  statement: string;
+  scope: string;
+  confidence: number;
+  evidenceCount: number;
+  sourceMessageIds: number[];
+  status: "active" | "superseded" | "archived";
+  supersededById: number | null;
+  lockedByOwner: boolean;
+  firstSeenAt: string;
+  lastConfirmedAt: string;
+  updatedAt: string;
+};
+
+export type PersonMemory = {
+  id: number;
+  openId: string;
+  category: PersonMemoryCategory;
+  content: string;
+  scope: string;
+  importance: number;
+  status: "active" | "resolved" | "deleted" | "expired";
+  expiresAt: string | null;
+  sourceMessageId: number | null;
+  lockedByOwner: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PersonEvolutionLog = {
+  id: number;
+  openId: string;
+  actor: "explicit_tool" | "async_extractor" | "group_ambient_digest" | "owner_manual" | "contact_sync";
+  chatId: string | null;
+  fromMessageId: number | null;
+  toMessageId: number | null;
+  changes: Array<{ target: string; op: string; before?: unknown; after?: unknown; reason?: string }>;
+  createdAt: string;
+};
+
+export type PersonProfileDetail = {
+  entity: PersonEntity;
+  facets: PersonFacet[];
+  memories: PersonMemory[];
+  recentEvolutions: PersonEvolutionLog[];
+  promptPreview: {
+    privateChat: string;
+    groupChat: string;
+  };
+};
+
+export type PersonEntityPatch = {
+  displayName?: string;
+  preferredAddress?: string;
+  roleTitle?: string;
+  department?: string;
+  relationship?: string;
+  tonePreference?: string;
+  communicationStyle?: string;
+  domainTags?: string[];
+  summary?: string;
+  lockedFields?: PersonLockableField[];
+};
+
+export type PersonEvolutionRunResult = {
+  openId: string;
+  status: "updated" | "no_pending_messages" | "no_changes" | "dry_run" | "busy";
+  processedTurns: number;
+  changes: Array<{ target: string; op: string; before?: unknown; after?: unknown; reason?: string }>;
+  entity: PersonEntity;
+};
+export type PersonGroupDigestMode = "all" | "allowlist";
+export type PersonGroupDigestChatStatus = {
+  chatId: string;
+  title: string;
+  included: boolean;
+  lastDigestedMessageId: number;
+  lastDigestedAt: string | null;
+  digestedBatches: number;
+  pendingCount: number;
+  substantivePendingCount: number;
+  lastMessageAt: string | null;
+  lastError: string | null;
+};
+export type PersonGroupDigestSettingsSnapshot = {
+  enabled: boolean;
+  mode: PersonGroupDigestMode;
+  allowlist: string[];
+  denylist: string[];
+  batchThreshold: number;
+  idleHours: number;
+  watermarkMessageId: number;
+  groups: PersonGroupDigestChatStatus[];
+};
+export type PersonGroupDigestRunResult = {
+  chatId?: string;
+  title?: string;
+  status: string;
+  processedMessages?: number;
+  substantiveMessages?: number;
+  participantCount?: number;
+  updatedPersons?: Array<{ openId: string; displayName: string; changes: Array<{ target: string; op: string }> }>;
+};
 export type ConversationStyle = {
   persona: ConversationPersona;
   globalPrompt: string;
@@ -849,6 +1023,14 @@ export const api = {
   larkTask: (id: string, signal?: AbortSignal) => request<LarkTaskDetail>(`/api/lark/orchestration-tasks/${encodeURIComponent(id)}`, { signal }),
   larkTaskFile: (id: string, resultId: string, fileId: number) =>
     `/api/lark/orchestration-tasks/${encodeURIComponent(id)}/results/${encodeURIComponent(resultId)}/files/${fileId}`,
+  larkEngines: (probe = false, signal?: AbortSignal) =>
+    request<LarkEnginesCatalog>(`/api/lark/engines${probe ? "?probe=1" : ""}`, { signal }),
+  updateLarkEngineDefaults: (payload: {
+    conversation?: LarkTopicEngineSelection;
+    approvalReviewer?: LarkTopicEngineSelection;
+    personEvolution?: LarkTopicEngineSelection;
+  }) =>
+    request<LarkEnginesCatalog>("/api/lark/engines/defaults", { method: "PUT", body: JSON.stringify(payload) }),
   larkExecution: (chatId: string, threadId: string | undefined, signal?: AbortSignal) =>
     request<LarkTopicExecutionSettings>(larkExecutionPath(chatId, threadId), { signal }),
   updateLarkExecution: (chatId: string, threadId: string | undefined, override: LarkTopicEngineSelection | null) =>
@@ -856,6 +1038,46 @@ export const api = {
   larkPersona: (chatId: string) => request<ConversationStyle>(`/api/lark/chats/${encodeURIComponent(chatId)}/persona`),
   saveLarkPersona: (chatId: string, input: PersonaInput) => request<ConversationStyle>(`/api/lark/chats/${encodeURIComponent(chatId)}/persona`, { method: "PUT", body: JSON.stringify({ mode: input.mode, name: input.name, instructions: input.instructions }) }),
   previewLarkPersona: (chatId: string, input: PersonaInput) => request<ConversationStyle>(`/api/lark/chats/${encodeURIComponent(chatId)}/persona/preview`, { method: "POST", body: JSON.stringify({ mode: input.mode, name: input.name, instructions: input.instructions }) }),
+  larkPersons: (options: { q?: string; familiarity?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (options.q?.trim()) params.set("q", options.q.trim());
+    if (options.familiarity) params.set("familiarity", options.familiarity);
+    if (options.limit) params.set("limit", String(options.limit));
+    return request<{ items: PersonEntityListItem[] }>(`/api/lark/persons${params.toString() ? `?${params}` : ""}`);
+  },
+  larkPersonProfile: (openId: string, previewGroupChatId?: string) => {
+    const qs = previewGroupChatId ? `?previewGroupChatId=${encodeURIComponent(previewGroupChatId)}` : "";
+    return request<PersonProfileDetail>(`/api/lark/persons/${encodeURIComponent(openId)}${qs}`);
+  },
+  patchLarkPerson: (openId: string, patch: PersonEntityPatch) =>
+    request<PersonProfileDetail>(`/api/lark/persons/${encodeURIComponent(openId)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  addLarkPersonFacet: (openId: string, input: { dimension: PersonFacetDimension; statement: string; scope?: string; lockedByOwner?: boolean }) =>
+    request<{ facet: PersonFacet; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/facets`, { method: "POST", body: JSON.stringify(input) }),
+  updateLarkPersonFacet: (openId: string, facetId: number, patch: { statement?: string; scope?: string; status?: "active" | "archived"; lockedByOwner?: boolean }) =>
+    request<{ facet: PersonFacet; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/facets/${facetId}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteLarkPersonFacet: (openId: string, facetId: number) =>
+    request<{ deleted: boolean; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/facets/${facetId}`, { method: "DELETE" }),
+  addLarkPersonMemory: (openId: string, input: { category: PersonMemoryCategory; content: string; scope?: string; importance?: number; lockedByOwner?: boolean }) =>
+    request<{ memory: PersonMemory; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/memories`, { method: "POST", body: JSON.stringify(input) }),
+  updateLarkPersonMemory: (openId: string, memoryId: number, patch: { content?: string; scope?: string; importance?: number; status?: "active" | "resolved" | "deleted"; lockedByOwner?: boolean }) =>
+    request<{ memory: PersonMemory; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/memories/${memoryId}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteLarkPersonMemory: (openId: string, memoryId: number) =>
+    request<{ deleted: boolean; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/memories/${memoryId}`, { method: "DELETE" }),
+  evolveLarkPerson: (openId: string, options: { chatId?: string; dryRun?: boolean; force?: boolean } = {}) =>
+    request<PersonEvolutionRunResult>(`/api/lark/persons/${encodeURIComponent(openId)}/evolve`, { method: "POST", body: JSON.stringify(options) }),
+  larkPersonGroupDigestSettings: () =>
+    request<PersonGroupDigestSettingsSnapshot>("/api/lark/persons/group-digest/settings"),
+  updateLarkPersonGroupDigestSettings: (patch: {
+    enabled?: boolean;
+    mode?: PersonGroupDigestMode;
+    allowlist?: string[];
+    denylist?: string[];
+    batchThreshold?: number;
+    idleHours?: number;
+  }) =>
+    request<PersonGroupDigestSettingsSnapshot>("/api/lark/persons/group-digest/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  runLarkPersonGroupDigest: (options: { chatId?: string; dryRun?: boolean; force?: boolean; lookbackHours?: number } = {}) =>
+    request<PersonGroupDigestRunResult>("/api/lark/persons/group-digest/run", { method: "POST", body: JSON.stringify(options) }),
   larkConversationSettings: (chatId: string) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`),
   updateLarkOwnerMentionAssist: (chatId: string, ownerMentionAssistMode: ConversationOwnerMentionAssist["mode"]) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`, { method: "PATCH", body: JSON.stringify({ ownerMentionAssistMode }) }),
   updateLarkConversationSettings: (chatId: string, stickerUsageMode: ConversationStickerUsage["mode"]) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`, { method: "PATCH", body: JSON.stringify({ stickerUsageMode }) }),
