@@ -916,6 +916,87 @@
 :root[data-theme="dark"] .peDimTag.dim-identity { background: rgba(79, 70, 229, 0.22); color: #a5b4fc; }
 :root[data-theme="dark"] .peDimTag.cat-commitment { background: rgba(217, 119, 6, 0.22); color: #fcd34d; }
 
+/* ---------- Group Ambient Digest Drawer ---------- */
+.peDigestDrawerBody {
+  display: grid;
+  gap: 14px;
+}
+
+.peToggleInline {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 6px;
+}
+
+.peDigestGroupList {
+  display: grid;
+  gap: 8px;
+  max-height: 440px;
+  overflow-y: auto;
+}
+
+.peDigestGroupRow {
+  align-items: center;
+  background: var(--color-bg-inset, #f8f8fa);
+  border: 1px solid var(--color-border-subtle, #e8e8ee);
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 10px 12px;
+}
+
+.peDigestGroupRow.muted {
+  opacity: 0.68;
+}
+
+.peDigestGroupInfo {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.peDigestGroupTitleRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.peDigestGroupName {
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peDigestGroupMeta {
+  color: var(--color-text-muted, #64646f);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.peDigestGroupErr {
+  color: var(--color-danger, #c93642);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.peDigestGroupActions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 @media (max-width: 1120px) {
   .peHero {
     grid-template-columns: 1fr;

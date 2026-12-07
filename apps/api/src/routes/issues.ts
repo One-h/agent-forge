@@ -861,6 +861,31 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
       return await larkAgentProxyFetch(`/v1/persons${qs.toString() ? `?${qs}` : ""}`);
     } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
   });
+  for (const method of ["GET", "PUT"] as const) {
+    app.route({
+      method,
+      url: "/api/lark/persons/group-digest/settings",
+      handler: async (request, reply) => {
+        if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+        try {
+          return await larkAgentProxyFetch("/v1/persons/group-digest/settings", {
+            method,
+            ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(request.body ?? {}) })
+          });
+        } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+      }
+    });
+  }
+  app.post("/api/lark/persons/group-digest/run", async (request, reply) => {
+    if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+    try {
+      return await larkAgentProxyFetch("/v1/persons/group-digest/run", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request.body ?? {})
+      });
+    } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+  });
   for (const method of ["GET", "PATCH"] as const) {
     app.route({
       method,

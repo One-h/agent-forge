@@ -45,6 +45,9 @@ test("person entity proxy routes validate parameters, forward auth and payloads,
     assert.equal((await app.inject({ method: "DELETE", url: "/api/lark/persons/ou_a1/memories/4" })).statusCode, 200);
     assert.equal((await app.inject({ method: "GET", url: "/api/lark/persons/ou_a1/evolutions?limit=10" })).statusCode, 200);
     assert.equal((await app.inject({ method: "POST", url: "/api/lark/persons/ou_a1/evolve", payload: { dryRun: true } })).statusCode, 200);
+    assert.equal((await app.inject({ method: "GET", url: "/api/lark/persons/group-digest/settings" })).statusCode, 200);
+    assert.equal((await app.inject({ method: "PUT", url: "/api/lark/persons/group-digest/settings", payload: { mode: "allowlist", allowlist: ["oc_grp1"] } })).statusCode, 200);
+    assert.equal((await app.inject({ method: "POST", url: "/api/lark/persons/group-digest/run", payload: { chatId: "oc_grp1", dryRun: true } })).statusCode, 200);
 
     assert.deepEqual(
       calls.map((c) => [c.method, c.url, c.auth]),
@@ -59,7 +62,10 @@ test("person entity proxy routes validate parameters, forward auth and payloads,
         ["PATCH", "http://lark-agent.test/v1/persons/ou_a1/memories/4", "Bearer person-proxy-token"],
         ["DELETE", "http://lark-agent.test/v1/persons/ou_a1/memories/4", "Bearer person-proxy-token"],
         ["GET", "http://lark-agent.test/v1/persons/ou_a1/evolutions?limit=10", "Bearer person-proxy-token"],
-        ["POST", "http://lark-agent.test/v1/persons/ou_a1/evolve", "Bearer person-proxy-token"]
+        ["POST", "http://lark-agent.test/v1/persons/ou_a1/evolve", "Bearer person-proxy-token"],
+        ["GET", "http://lark-agent.test/v1/persons/group-digest/settings", "Bearer person-proxy-token"],
+        ["PUT", "http://lark-agent.test/v1/persons/group-digest/settings", "Bearer person-proxy-token"],
+        ["POST", "http://lark-agent.test/v1/persons/group-digest/run", "Bearer person-proxy-token"]
       ]
     );
   } finally {

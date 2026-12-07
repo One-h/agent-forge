@@ -579,7 +579,7 @@ export type PersonMemory = {
 export type PersonEvolutionLog = {
   id: number;
   openId: string;
-  actor: "explicit_tool" | "async_extractor" | "owner_manual" | "contact_sync";
+  actor: "explicit_tool" | "async_extractor" | "group_ambient_digest" | "owner_manual" | "contact_sync";
   chatId: string | null;
   fromMessageId: number | null;
   toMessageId: number | null;
@@ -617,6 +617,38 @@ export type PersonEvolutionRunResult = {
   processedTurns: number;
   changes: Array<{ target: string; op: string; before?: unknown; after?: unknown; reason?: string }>;
   entity: PersonEntity;
+};
+export type PersonGroupDigestMode = "all" | "allowlist";
+export type PersonGroupDigestChatStatus = {
+  chatId: string;
+  title: string;
+  included: boolean;
+  lastDigestedMessageId: number;
+  lastDigestedAt: string | null;
+  digestedBatches: number;
+  pendingCount: number;
+  substantivePendingCount: number;
+  lastMessageAt: string | null;
+  lastError: string | null;
+};
+export type PersonGroupDigestSettingsSnapshot = {
+  enabled: boolean;
+  mode: PersonGroupDigestMode;
+  allowlist: string[];
+  denylist: string[];
+  batchThreshold: number;
+  idleHours: number;
+  watermarkMessageId: number;
+  groups: PersonGroupDigestChatStatus[];
+};
+export type PersonGroupDigestRunResult = {
+  chatId?: string;
+  title?: string;
+  status: string;
+  processedMessages?: number;
+  substantiveMessages?: number;
+  participantCount?: number;
+  updatedPersons?: Array<{ openId: string; displayName: string; changes: Array<{ target: string; op: string }> }>;
 };
 export type ConversationStyle = {
   persona: ConversationPersona;
@@ -1027,6 +1059,19 @@ export const api = {
     request<{ deleted: boolean; profile: PersonProfileDetail }>(`/api/lark/persons/${encodeURIComponent(openId)}/memories/${memoryId}`, { method: "DELETE" }),
   evolveLarkPerson: (openId: string, options: { chatId?: string; dryRun?: boolean; force?: boolean } = {}) =>
     request<PersonEvolutionRunResult>(`/api/lark/persons/${encodeURIComponent(openId)}/evolve`, { method: "POST", body: JSON.stringify(options) }),
+  larkPersonGroupDigestSettings: () =>
+    request<PersonGroupDigestSettingsSnapshot>("/api/lark/persons/group-digest/settings"),
+  updateLarkPersonGroupDigestSettings: (patch: {
+    enabled?: boolean;
+    mode?: PersonGroupDigestMode;
+    allowlist?: string[];
+    denylist?: string[];
+    batchThreshold?: number;
+    idleHours?: number;
+  }) =>
+    request<PersonGroupDigestSettingsSnapshot>("/api/lark/persons/group-digest/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  runLarkPersonGroupDigest: (options: { chatId?: string; dryRun?: boolean; force?: boolean; lookbackHours?: number } = {}) =>
+    request<PersonGroupDigestRunResult>("/api/lark/persons/group-digest/run", { method: "POST", body: JSON.stringify(options) }),
   larkConversationSettings: (chatId: string) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`),
   updateLarkOwnerMentionAssist: (chatId: string, ownerMentionAssistMode: ConversationOwnerMentionAssist["mode"]) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`, { method: "PATCH", body: JSON.stringify({ ownerMentionAssistMode }) }),
   updateLarkConversationSettings: (chatId: string, stickerUsageMode: ConversationStickerUsage["mode"]) => request<ConversationSettings>(`/api/lark/chats/${encodeURIComponent(chatId)}/settings`, { method: "PATCH", body: JSON.stringify({ stickerUsageMode }) }),

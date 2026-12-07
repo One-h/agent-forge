@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, UserRound, X } from "lucide-react";
+import { Radio, Search, UserRound, X } from "lucide-react";
 import { api, type FamiliarityLevel, type PersonEntityListItem } from "../api";
 import { LarkRefreshButton, LarkWorkspaceHeader } from "../components/LarkWorkspaceHeader";
+import { PersonGroupDigestDrawer } from "../components/PersonGroupDigestDrawer";
 import { PersonProfilePanel } from "../components/PersonProfilePanel";
 import "../components/personDirectory.css";
 
@@ -33,6 +34,7 @@ export function LarkPersonsPage() {
   const [familiarity, setFamiliarity] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [showDetailMobile, setShowDetailMobile] = useState(false);
+  const [digestDrawerOpen, setDigestDrawerOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,7 +83,14 @@ export function LarkPersonsPage() {
       <LarkWorkspaceHeader
         title={`人物档案 · ${items.length} 人（${activeCount} 位已沉淀）`}
         icon={<UserRound size={18} aria-hidden="true" />}
-        actions={<LarkRefreshButton label={loading ? "刷新中…" : "刷新"} disabled={loading} onClick={() => void load()} />}
+        actions={
+          <div className="inlineActions">
+            <button type="button" className="ghostButton" onClick={() => setDigestDrawerOpen(true)}>
+              <Radio size={14} aria-hidden="true" /> 群聊旁观沉淀
+            </button>
+            <LarkRefreshButton label={loading ? "刷新中…" : "刷新"} disabled={loading} onClick={() => void load()} />
+          </div>
+        }
       />
 
       <div className={`peShell${showDetailMobile ? " showDetail" : ""}`}>
@@ -188,6 +197,12 @@ export function LarkPersonsPage() {
           )}
         </section>
       </div>
+      {digestDrawerOpen && (
+        <PersonGroupDigestDrawer
+          onClose={() => setDigestDrawerOpen(false)}
+          onDigested={() => void load()}
+        />
+      )}
     </section>
   );
 }

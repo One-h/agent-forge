@@ -39,6 +39,7 @@ const memoryCategoryLabels: Record<PersonMemoryCategory, string> = {
 const actorLabels: Record<string, string> = {
   explicit_tool: "对话即时记住",
   async_extractor: "后台异步提炼",
+  group_ambient_digest: "群聊旁观沉淀",
   owner_manual: "管理员手工编辑",
   contact_sync: "联系人同步"
 };
