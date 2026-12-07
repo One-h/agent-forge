@@ -3,12 +3,17 @@ import { Eye, RotateCcw, Save } from "lucide-react";
 import { api, type ConversationSettings, type ConversationSpontaneousReply, type ConversationStickerUsage, type ConversationStyle, type LarkCodexSession, type LarkCodexSessions, type PersonaInput } from "../api";
 import { DetailDrawer } from "../components/DetailDrawer";
 import { LarkTopicExecutionSettings } from "../components/LarkTopicExecutionSettings";
+import { PersonProfilePanel } from "../components/PersonProfilePanel";
 
-const settingsTabs = [["identity", "运行与人设"], ["reply", "回复策略"], ["sessions", "会话记录"]] as const;
+type SettingsTabKey = "person" | "identity" | "reply" | "sessions";
 
-export function LarkPersonaDrawer({ chatId, chatType, title, onClose, onSessionReset }: { chatId: string; chatType: "group" | "p2p"; title: string; onClose: () => void; onSessionReset?: () => void }) {
+export function LarkPersonaDrawer({ chatId, chatType, contactId, title, onClose, onSessionReset }: { chatId: string; chatType: "group" | "p2p"; contactId?: string; title: string; onClose: () => void; onSessionReset?: () => void }) {
+  const personOpenId = chatType === "p2p" && contactId && /^ou_[A-Za-z0-9]+$/.test(contactId) ? contactId : null;
+  const settingsTabs: ReadonlyArray<readonly [SettingsTabKey, string]> = personOpenId
+    ? [["person", "人物档案"], ["identity", "运行与人设"], ["reply", "回复策略"], ["sessions", "会话记录"]]
+    : [["identity", "运行与人设"], ["reply", "回复策略"], ["sessions", "会话记录"]];
   const tabId = useId();
-  const [tab, setTab] = useState<(typeof settingsTabs)[number][0]>("identity");
+  const [tab, setTab] = useState<SettingsTabKey>(personOpenId ? "person" : "identity");
   const [saved, setSaved] = useState<ConversationStyle | null>(null);
   const [conversationSettings, setConversationSettings] = useState<ConversationSettings | null>(null);
   const [draft, setDraft] = useState<PersonaInput>({ mode: "default", name: "", instructions: "" });
@@ -167,6 +172,9 @@ export function LarkPersonaDrawer({ chatId, chatType, title, onClose, onSessionR
               setTab(next);
               document.getElementById(`${tabId}-tab-${next}`)?.focus();
             }}>{label}</button>)}
+        </div>
+        <div className="larkSettingsPanel" role="tabpanel" id={`${tabId}-panel-person`} aria-labelledby={`${tabId}-tab-person`} hidden={tab !== "person"}>
+          {personOpenId && <PersonProfilePanel openId={personOpenId} compact />}
         </div>
         <div className="larkSettingsPanel" role="tabpanel" id={`${tabId}-panel-identity`} aria-labelledby={`${tabId}-tab-identity`} hidden={tab !== "identity"}>
         <LarkTopicExecutionSettings key={chatId} chatId={chatId} />

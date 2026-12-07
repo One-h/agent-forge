@@ -828,6 +828,105 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
       }
     });
   }
+  const personOpenIdParams = z.object({ openId: z.string().regex(/^ou_[A-Za-z0-9]+$/) });
+  const personItemParams = z.object({
+    openId: z.string().regex(/^ou_[A-Za-z0-9]+$/),
+    itemId: z.string().regex(/^[1-9][0-9]*$/)
+  });
+  app.get("/api/lark/persons", async (request, reply) => {
+    if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+    const query = z.object({
+      q: z.string().max(80).optional(),
+      familiarity: z.string().max(32).optional(),
+      limit: z.string().regex(/^[1-9][0-9]*$/).optional()
+    }).safeParse(request.query ?? {});
+    if (!query.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+    const qs = new URLSearchParams();
+    if (query.data.q) qs.set("q", query.data.q);
+    if (query.data.familiarity) qs.set("familiarity", query.data.familiarity);
+    if (query.data.limit) qs.set("limit", query.data.limit);
+    try {
+      return await larkAgentProxyFetch(`/v1/persons${qs.toString() ? `?${qs}` : ""}`);
+    } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+  });
+  for (const method of ["GET", "PATCH"] as const) {
+    app.route({
+      method,
+      url: "/api/lark/persons/:openId",
+      handler: async (request, reply) => {
+        const params = personOpenIdParams.safeParse(request.params);
+        if (!params.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+        if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+        const qs = new URLSearchParams();
+        if (method === "GET") {
+          const preview = (request.query as { previewGroupChatId?: unknown } | undefined)?.previewGroupChatId;
+          if (typeof preview === "string" && /^oc_[A-Za-z0-9_-]+$/.test(preview)) qs.set("previewGroupChatId", preview);
+        }
+        try {
+          return await larkAgentProxyFetch(`/v1/persons/${encodeURIComponent(params.data.openId)}${qs.toString() ? `?${qs}` : ""}`, {
+            method,
+            ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(request.body ?? {}) })
+          });
+        } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+      }
+    });
+  }
+  for (const kind of ["facets", "memories"] as const) {
+    app.post(`/api/lark/persons/:openId/${kind}`, async (request, reply) => {
+      const params = personOpenIdParams.safeParse(request.params);
+      if (!params.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+      if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+      try {
+        return await larkAgentProxyFetch(`/v1/persons/${encodeURIComponent(params.data.openId)}/${kind}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(request.body ?? {})
+        });
+      } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+    });
+    for (const method of ["PATCH", "DELETE"] as const) {
+      app.route({
+        method,
+        url: `/api/lark/persons/:openId/${kind}/:itemId`,
+        handler: async (request, reply) => {
+          const params = personItemParams.safeParse(request.params);
+          if (!params.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+          if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+          try {
+            return await larkAgentProxyFetch(
+              `/v1/persons/${encodeURIComponent(params.data.openId)}/${kind}/${encodeURIComponent(params.data.itemId)}`,
+              {
+                method,
+                ...(method === "DELETE" ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(request.body ?? {}) })
+              }
+            );
+          } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+        }
+      });
+    }
+  }
+  app.get("/api/lark/persons/:openId/evolutions", async (request, reply) => {
+    const params = personOpenIdParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+    if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+    const limit = (request.query as { limit?: unknown } | undefined)?.limit;
+    const qs = typeof limit === "string" && /^[1-9][0-9]*$/.test(limit) ? `?limit=${limit}` : "";
+    try {
+      return await larkAgentProxyFetch(`/v1/persons/${encodeURIComponent(params.data.openId)}/evolutions${qs}`);
+    } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+  });
+  app.post("/api/lark/persons/:openId/evolve", async (request, reply) => {
+    const params = personOpenIdParams.safeParse(request.params);
+    if (!params.success) return reply.code(400).send(errorResponse(apiErrorCodes.VALIDATION_FAILED, request));
+    if (!config.larkAgentUrl) return reply.code(503).send(errorResponse(apiErrorCodes.LARK_AGENT_NOT_CONFIGURED, request));
+    try {
+      return await larkAgentProxyFetch(`/v1/persons/${encodeURIComponent(params.data.openId)}/evolve`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request.body ?? {})
+      });
+    } catch (error) { return sendLarkAgentProxyError(reply, request, error); }
+  });
   for (const method of ["GET", "PATCH"] as const) {
     app.route({
       method,
