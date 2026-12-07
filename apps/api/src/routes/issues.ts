@@ -91,14 +91,20 @@ const larkEngineCatalogEntrySchema = z.object({
 const larkEnginesCatalogSchema = z.object({
   defaults: z.object({
     conversation: topicEngineSelectionSchema,
-    approvalReviewer: topicEngineSelectionSchema
+    approvalReviewer: topicEngineSelectionSchema,
+    personEvolution: topicEngineSelectionSchema.optional()
   }),
   engines: z.array(larkEngineCatalogEntrySchema)
 });
 const larkEngineDefaultsPatchSchema = z.object({
   conversation: topicEngineSelectionSchema.optional(),
-  approvalReviewer: topicEngineSelectionSchema.optional()
-}).strict().refine(value => value.conversation !== undefined || value.approvalReviewer !== undefined);
+  approvalReviewer: topicEngineSelectionSchema.optional(),
+  personEvolution: topicEngineSelectionSchema.optional()
+}).strict().refine(value =>
+  value.conversation !== undefined
+  || value.approvalReviewer !== undefined
+  || value.personEvolution !== undefined
+);
 const deploymentAdapterSchema = z.string().trim().max(4096).refine(value => !value || path.isAbsolute(value), "部署适配脚本必须是绝对路径");
 const approvalHistoryQuerySchema = z.object({
   kind: z.enum(["auto", "manual", "all"]).default("auto"),
@@ -754,6 +760,12 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
         || (input.data.approvalReviewer.model !== null && verified.defaults.approvalReviewer.model !== input.data.approvalReviewer.model)
       )) {
         return reply.code(502).send({ code: "LARK_ENGINES_WRITE_UNCONFIRMED", message: "未能确认审批审校引擎已生效，请刷新后核对。" });
+      }
+      if (input.data.personEvolution && (
+        verified.defaults.personEvolution?.engineId !== input.data.personEvolution.engineId
+        || (input.data.personEvolution.model !== null && verified.defaults.personEvolution?.model !== input.data.personEvolution.model)
+      )) {
+        return reply.code(502).send({ code: "LARK_ENGINES_WRITE_UNCONFIRMED", message: "未能确认人物认知演进引擎已生效，请刷新后核对。" });
       }
       return verified;
     } catch (error) {

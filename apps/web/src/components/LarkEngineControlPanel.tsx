@@ -32,6 +32,7 @@ function parseError(err: unknown, fallback: string): string {
 export function LarkEngineControlPanel() {
   const convModelListId = useId();
   const revModelListId = useId();
+  const evoModelListId = useId();
   const [catalog, setCatalog] = useState<LarkEnginesCatalog | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,8 @@ export function LarkEngineControlPanel() {
   const [convModel, setConvModel] = useState("");
   const [revEngine, setRevEngine] = useState("codex");
   const [revModel, setRevModel] = useState("");
+  const [evoEngine, setEvoEngine] = useState("codex");
+  const [evoModel, setEvoModel] = useState("");
 
   function applyCatalog(next: LarkEnginesCatalog) {
     setCatalog(next);
@@ -50,6 +53,9 @@ export function LarkEngineControlPanel() {
     setConvModel(next.defaults.conversation.model ?? "");
     setRevEngine(next.defaults.approvalReviewer.engineId);
     setRevModel(next.defaults.approvalReviewer.model ?? "");
+    const evo = next.defaults.personEvolution ?? next.defaults.conversation;
+    setEvoEngine(evo.engineId);
+    setEvoModel(evo.model ?? "");
   }
 
   async function load(probe = false) {
@@ -86,7 +92,9 @@ export function LarkEngineControlPanel() {
 
   const selectedConvEntry = catalog?.engines.find(entry => entry.id === convEngine);
   const selectedRevEntry = catalog?.engines.find(entry => entry.id === revEngine);
+  const selectedEvoEntry = catalog?.engines.find(entry => entry.id === evoEngine);
   const reviewerEngines = catalog?.engines.filter(entry => entry.capabilities.structuredOutput) ?? [];
+  const hasPersonEvolutionConfig = Boolean(catalog?.defaults.personEvolution);
 
   const convDirty = Boolean(catalog && (
     convEngine !== catalog.defaults.conversation.engineId
@@ -96,16 +104,21 @@ export function LarkEngineControlPanel() {
     revEngine !== catalog.defaults.approvalReviewer.engineId
     || (revModel.trim() || null) !== catalog.defaults.approvalReviewer.model
   ));
+  const evoDirty = Boolean(catalog?.defaults.personEvolution && (
+    evoEngine !== catalog.defaults.personEvolution.engineId
+    || (evoModel.trim() || null) !== catalog.defaults.personEvolution.model
+  ));
 
   async function saveDefaults() {
-    if (!catalog || saving || (!convDirty && !revDirty)) return;
+    if (!catalog || saving || (!convDirty && !revDirty && !evoDirty)) return;
     setSaving(true);
     setError("");
     setNotice("");
     try {
       const next = await api.updateLarkEngineDefaults({
         ...(convDirty ? { conversation: { engineId: convEngine, model: convModel.trim() || null } } : {}),
-        ...(revDirty ? { approvalReviewer: { engineId: revEngine, model: revModel.trim() || null } } : {})
+        ...(revDirty ? { approvalReviewer: { engineId: revEngine, model: revModel.trim() || null } } : {}),
+        ...(evoDirty ? { personEvolution: { engineId: evoEngine, model: evoModel.trim() || null } } : {})
       });
       applyCatalog(next);
       setNotice("全局默认引擎设置已保存并回读确认。未单独覆写的群聊与私聊将自动生效。");
@@ -196,8 +209,39 @@ export function LarkEngineControlPanel() {
             </div>
           </div>
 
+          {hasPersonEvolutionConfig && (
+            <div className="settingsField">
+              <label htmlFor="globalPersonEvolutionEngine">人物认知演进引擎（需支持结构化输出）</label>
+              <div className="inlineControl larkModelControl">
+                <select id="globalPersonEvolutionEngine" disabled={saving} value={evoEngine} onChange={event => {
+                  setEvoEngine(event.target.value);
+                  setEvoModel("");
+                  setNotice("");
+                }}>
+                  {reviewerEngines.map(entry => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}（{driverLabels[entry.driverKind]}）
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="人物认知演进模型"
+                  list={evoModelListId}
+                  maxLength={120}
+                  disabled={saving}
+                  value={evoModel}
+                  placeholder="留空使用该引擎默认模型"
+                  onChange={event => { setEvoModel(event.target.value); setNotice(""); }}
+                />
+                <datalist id={evoModelListId}>
+                  {(selectedEvoEntry?.models ?? []).map(id => <option key={id} value={id} />)}
+                </datalist>
+              </div>
+            </div>
+          )}
+
           <div className="inlineActions">
-            <button type="button" className="primaryButton" disabled={saving || (!convDirty && !revDirty)} onClick={() => void saveDefaults()}>
+            <button type="button" className="primaryButton" disabled={saving || (!convDirty && !revDirty && !evoDirty)} onClick={() => void saveDefaults()}>
               <Save size={15} /> 保存全局引擎配置
             </button>
           </div>

@@ -448,6 +448,7 @@ export type LarkEnginesCatalog = {
   defaults: {
     conversation: LarkTopicEngineSelection;
     approvalReviewer: LarkTopicEngineSelection;
+    personEvolution?: LarkTopicEngineSelection;
   };
   engines: LarkEngineCatalogEntry[];
 };
@@ -986,7 +987,11 @@ export const api = {
     `/api/lark/orchestration-tasks/${encodeURIComponent(id)}/results/${encodeURIComponent(resultId)}/files/${fileId}`,
   larkEngines: (probe = false, signal?: AbortSignal) =>
     request<LarkEnginesCatalog>(`/api/lark/engines${probe ? "?probe=1" : ""}`, { signal }),
-  updateLarkEngineDefaults: (payload: { conversation?: LarkTopicEngineSelection; approvalReviewer?: LarkTopicEngineSelection }) =>
+  updateLarkEngineDefaults: (payload: {
+    conversation?: LarkTopicEngineSelection;
+    approvalReviewer?: LarkTopicEngineSelection;
+    personEvolution?: LarkTopicEngineSelection;
+  }) =>
     request<LarkEnginesCatalog>("/api/lark/engines/defaults", { method: "PUT", body: JSON.stringify(payload) }),
   larkExecution: (chatId: string, threadId: string | undefined, signal?: AbortSignal) =>
     request<LarkTopicExecutionSettings>(larkExecutionPath(chatId, threadId), { signal }),

@@ -11,12 +11,14 @@ test("Forge /api/lark/engines and /api/lark/engines/defaults proxy and verify re
     defaults: {
       conversation: { engineId: string; model: string | null };
       approvalReviewer: { engineId: string; model: string | null };
+      personEvolution: { engineId: string; model: string | null };
     };
     engines: Array<Record<string, unknown>>;
   } = {
     defaults: {
       conversation: { engineId: "codex", model: "gpt-6.1-terra" },
-      approvalReviewer: { engineId: "codex", model: "gpt-6.1-sol" }
+      approvalReviewer: { engineId: "codex", model: "gpt-6.1-sol" },
+      personEvolution: { engineId: "codex", model: "gpt-6.1-sol" }
     },
     engines: [
       {
@@ -60,9 +62,11 @@ test("Forge /api/lark/engines and /api/lark/engines/defaults proxy and verify re
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
           conversation?: { engineId: string; model: string | null };
           approvalReviewer?: { engineId: string; model: string | null };
+          personEvolution?: { engineId: string; model: string | null };
         };
         if (body.conversation) catalog.defaults.conversation = body.conversation;
         if (body.approvalReviewer) catalog.defaults.approvalReviewer = body.approvalReviewer;
+        if (body.personEvolution) catalog.defaults.personEvolution = body.personEvolution;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(catalog));
         return;
@@ -88,10 +92,14 @@ test("Forge /api/lark/engines and /api/lark/engines/defaults proxy and verify re
     const updated = await app.inject({
       method: "PUT",
       url: "/api/lark/engines/defaults",
-      payload: { conversation: { engineId: "agy", model: "gemini-4-hydrogen-high" } }
+      payload: {
+        conversation: { engineId: "agy", model: "gemini-4-hydrogen-high" },
+        personEvolution: { engineId: "agy", model: "gemini-4-carbon-high" }
+      }
     });
     assert.equal(updated.statusCode, 200);
     assert.deepEqual(updated.json().defaults.conversation, { engineId: "agy", model: "gemini-4-hydrogen-high" });
+    assert.deepEqual(updated.json().defaults.personEvolution, { engineId: "agy", model: "gemini-4-carbon-high" });
   } finally {
     config.larkAgentUrl = prevUrl;
     config.larkAgentToken = prevToken;
