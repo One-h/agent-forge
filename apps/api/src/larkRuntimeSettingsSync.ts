@@ -23,6 +23,7 @@ export const larkRuntimeSettingsSchema = z.object({
   taskOrchestrationGlobalEnabled: z.boolean(),
   taskOrchestrationMaxGlobalConcurrency: z.number().int().min(1).max(32),
   taskOrchestrationMaxPerEngineConcurrency: z.number().int().min(1).max(16),
+  personEntityEnabled: z.boolean(),
   executionReceiptsEnabled: z.boolean(),
   codexModel: model,
   reasoningEffort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]),
@@ -57,7 +58,8 @@ export const larkRuntimeControlPatchSchema = larkRuntimeSettingsSchema.pick({
   ownerMessageFastPathEnabled: true,
   taskOrchestrationGlobalEnabled: true,
   taskOrchestrationMaxGlobalConcurrency: true,
-  taskOrchestrationMaxPerEngineConcurrency: true
+  taskOrchestrationMaxPerEngineConcurrency: true,
+  personEntityEnabled: true
 }).partial();
 type RuntimeSettingKey = keyof RuntimeSettingsPatch;
 type LarkSettingKey = Extract<keyof AppSettings, `lark${string}`>;
@@ -124,6 +126,7 @@ export function readLarkRuntimeControls(remote: unknown) {
     taskOrchestrationEnabled: flag("taskOrchestrationEnabled"),
     taskOrchestrationMaxGlobalConcurrency: intRange("taskOrchestrationMaxGlobalConcurrency", 1, 32),
     taskOrchestrationMaxPerEngineConcurrency: intRange("taskOrchestrationMaxPerEngineConcurrency", 1, 16),
+    personEntityEnabled: flag("personEntityEnabled"),
     ownerApproverConfigured: typeof values.approverId === "string" ? Boolean(values.approverId.trim()) : null
   };
 }

@@ -3404,7 +3404,7 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   const local = getAppSettings();
   let remote: Record<string, unknown> = {
     ...completeLarkRuntimeSettings(), turnAutoApprovalNotificationsEnabled: true, taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false,
-    taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3
+    taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3, personEntityEnabled: false
   };
   const calls: string[] = [];
   const writes: Array<Record<string, unknown>> = [];
@@ -3424,7 +3424,7 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
   try {
     assert.deepEqual(await controls(), { interimRepliesEnabled: true, turnAutoApprovalNotificationsEnabled: true, ownerMessageFastPathEnabled: true,
       taskOrchestrationEnabled: true, taskOrchestrationGlobalEnabled: false,
-      taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3, ownerApproverConfigured: true });
+      taskOrchestrationMaxGlobalConcurrency: 8, taskOrchestrationMaxPerEngineConcurrency: 3, personEntityEnabled: false, ownerApproverConfigured: true });
     assert.equal((await patch({ taskOrchestrationMaxGlobalConcurrency: 4, taskOrchestrationMaxPerEngineConcurrency: 6 })).statusCode, 400);
     const savedConcurrency = await patch({ taskOrchestrationMaxGlobalConcurrency: 10, taskOrchestrationMaxPerEngineConcurrency: 4 });
     assert.equal(savedConcurrency.statusCode, 200, savedConcurrency.body);
@@ -3436,13 +3436,14 @@ test("Forge exposes only supported Agent runtime controls and uses the Agent as 
     assert.equal((await app.inject({ method: "PATCH", url: "/api/lark/runtime-controls",
       headers: { origin: "https://foreign.example" }, payload: { interimRepliesEnabled: true } })).statusCode, 403);
     calls.length = 0;
-    const requested = { taskOrchestrationGlobalEnabled: true, turnAutoApprovalNotificationsEnabled: false, interimRepliesEnabled: false, ownerMessageFastPathEnabled: false };
+    const requested = { taskOrchestrationGlobalEnabled: true, turnAutoApprovalNotificationsEnabled: false, interimRepliesEnabled: false, ownerMessageFastPathEnabled: false, personEntityEnabled: true };
     const saved = await patch(requested);
     assert.equal(saved.statusCode, 200, saved.body);
     assert.deepEqual(saved.json(), requested);
     assert.deepEqual(calls, ["GET", "PATCH", "GET"]);
     assert.deepEqual(writes, [requested]);
     assert.equal((await controls()).taskOrchestrationGlobalEnabled, true);
+    assert.equal((await controls()).personEntityEnabled, true);
     assert.equal(remote.turnAutoApprovalEnabled, true);
     assert.deepEqual(getAppSettings(), local);
 

@@ -35,11 +35,21 @@ export function LarkPersonsPage() {
   const [selectedId, setSelectedId] = useState("");
   const [showDetailMobile, setShowDetailMobile] = useState(false);
   const [digestDrawerOpen, setDigestDrawerOpen] = useState(false);
+  const [personEntityEnabled, setPersonEntityEnabled] = useState<boolean | null>(null);
+  const [toggling, setToggling] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
+      const settingsRes = await api.settings();
+      const enabled = settingsRes.larkRuntimeControls?.personEntityEnabled ?? null;
+      setPersonEntityEnabled(enabled);
+      if (enabled === false) {
+        setItems([]);
+        setSelectedId("");
+        return;
+      }
       const res = await api.larkPersons({ limit: 200 });
       setItems(res.items);
       setSelectedId((cur) => (cur && res.items.some((x) => x.openId === cur) ? cur : res.items[0]?.openId ?? ""));
@@ -49,6 +59,26 @@ export function LarkPersonsPage() {
       setLoading(false);
     }
   }, []);
+
+  const togglePersonEntity = useCallback(async (next: boolean) => {
+    setToggling(true);
+    setError("");
+    try {
+      await api.updateLarkRuntimeControls({ personEntityEnabled: next });
+      setPersonEntityEnabled(next);
+      if (!next) {
+        setDigestDrawerOpen(false);
+        setItems([]);
+        setSelectedId("");
+      } else {
+        await load();
+      }
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setToggling(false);
+    }
+  }, [load]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -85,10 +115,25 @@ export function LarkPersonsPage() {
         icon={<UserRound size={18} aria-hidden="true" />}
         actions={
           <div className="inlineActions">
-            <button type="button" className="ghostButton" onClick={() => setDigestDrawerOpen(true)}>
+            {typeof personEntityEnabled === "boolean" && (
+              <button
+                type="button"
+                className={personEntityEnabled ? "ghostButton" : "primaryButton"}
+                disabled={toggling || loading}
+                onClick={() => void togglePersonEntity(!personEntityEnabled)}
+              >
+                {toggling ? "切换中…" : personEntityEnabled ? "关闭人物档案" : "开启人物档案"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="ghostButton"
+              disabled={personEntityEnabled === false}
+              onClick={() => setDigestDrawerOpen(true)}
+            >
               <Radio size={14} aria-hidden="true" /> 群聊旁观沉淀
             </button>
-            <LarkRefreshButton label={loading ? "刷新中…" : "刷新"} disabled={loading} onClick={() => void load()} />
+            <LarkRefreshButton label={loading ? "刷新中…" : "刷新"} disabled={loading || toggling} onClick={() => void load()} />
           </div>
         }
       />
@@ -131,6 +176,15 @@ export function LarkPersonsPage() {
           <div className="peList">
             {loading && items.length === 0 ? (
               <div className="peEmpty" role="status">正在加载人物档案…</div>
+            ) : personEntityEnabled === false ? (
+              <div className="peEmpty" role="status">
+                人物档案当前未开启
+                <div style={{ marginTop: 8 }}>
+                  <button type="button" className="primaryButton" disabled={toggling} onClick={() => void togglePersonEntity(true)}>
+                    {toggling ? "开启中…" : "立即开启"}
+                  </button>
+                </div>
+              </div>
             ) : error ? (
               <div className="peEmpty" role="alert">
                 {error}
@@ -189,6 +243,14 @@ export function LarkPersonsPage() {
               onBack={() => setShowDetailMobile(false)}
               onChanged={() => void load()}
             />
+          ) : personEntityEnabled === false ? (
+            <div className="peEmpty">
+              <UserRound size={28} aria-hidden="true" />
+              <p>人物档案与群聊旁观沉淀默认关闭，开启后将实时生效（无需重启），已有档案数据会自动保留。</p>
+              <button type="button" className="primaryButton" disabled={toggling} onClick={() => void togglePersonEntity(true)}>
+                {toggling ? "开启中…" : "开启人物档案"}
+              </button>
+            </div>
           ) : (
             <div className="peEmpty">
               <UserRound size={28} aria-hidden="true" />

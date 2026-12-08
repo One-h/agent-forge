@@ -788,6 +788,9 @@ export function SettingsPage() {
           <SettingToggle checked={larkControls?.interimRepliesEnabled === true}
             disabled={saving || typeof larkControls?.interimRepliesEnabled !== "boolean"}
             label="发送过程回复" onChange={checked => void updateLarkControl("interimRepliesEnabled", checked)} />
+          <SettingToggle checked={larkControls?.personEntityEnabled === true}
+            disabled={saving || typeof larkControls?.personEntityEnabled !== "boolean"}
+            label="人物档案与群聊旁观沉淀" onChange={checked => void updateLarkControl("personEntityEnabled", checked)} />
           <SettingToggle checked={larkControls?.ownerMessageFastPathEnabled === true}
             disabled={saving || typeof larkControls?.ownerMessageFastPathEnabled !== "boolean" || (larkControls.ownerApproverConfigured !== true && !larkControls.ownerMessageFastPathEnabled)}
             label="本人私聊发信快速通道" onChange={checked => {

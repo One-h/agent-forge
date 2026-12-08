@@ -196,7 +196,7 @@ export type Settings = {
   prompts: PromptSettings;
 };
 
-export type LarkWritableRuntimeControl = "interimRepliesEnabled" | "ownerMessageFastPathEnabled" | "taskOrchestrationGlobalEnabled" | "turnAutoApprovalNotificationsEnabled";
+export type LarkWritableRuntimeControl = "interimRepliesEnabled" | "ownerMessageFastPathEnabled" | "taskOrchestrationGlobalEnabled" | "turnAutoApprovalNotificationsEnabled" | "personEntityEnabled";
 export type LarkRuntimeControlPatch = Partial<Record<LarkWritableRuntimeControl, boolean>> & {
   taskOrchestrationMaxGlobalConcurrency?: number;
   taskOrchestrationMaxPerEngineConcurrency?: number;
