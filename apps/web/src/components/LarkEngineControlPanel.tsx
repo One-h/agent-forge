@@ -29,7 +29,12 @@ function parseError(err: unknown, fallback: string): string {
   return err.message || fallback;
 }
 
-export function LarkEngineControlPanel() {
+interface LarkEngineControlPanelProps {
+  refreshSignal?: number;
+  onDefaultsSaved?: () => void;
+}
+
+export function LarkEngineControlPanel({ refreshSignal = 0, onDefaultsSaved }: LarkEngineControlPanelProps = {}) {
   const convModelListId = useId();
   const revModelListId = useId();
   const evoModelListId = useId();
@@ -79,7 +84,7 @@ export function LarkEngineControlPanel() {
     }
   }
 
-  useEffect(() => { void load(false); }, []);
+  useEffect(() => { void load(false); }, [refreshSignal]);
 
   if (unsupported) {
     return (
@@ -122,6 +127,7 @@ export function LarkEngineControlPanel() {
       });
       applyCatalog(next);
       setNotice("全局默认引擎设置已保存并回读确认。未单独覆写的群聊与私聊将自动生效。");
+      onDefaultsSaved?.();
     } catch (err) {
       setError(parseError(err, "保存全局默认引擎失败，请刷新后核对。"));
     } finally {

@@ -7,7 +7,7 @@ import { config, normalizeGiteaBaseUrls } from "../config.js";
 import { giteaTokenKeychainAvailable, saveGiteaTokenToKeychain } from "../credentialStore.js";
 import { ensureTodoForIssueRepairJob } from "../codexTodos.js";
 import { localDiagnostics } from "../diagnostics.js";
-import { addJobEvent, addLocalAuditEvent, appSettingValue, createLocalBackup, db, getAppSettings, hydrateRuntimeConfig, listLocalAuditEvents, persistedRuntimeConfig, prReviewStateFromRuns, restoreLocalBackup, setAppSettingValue, updateAppSettings, updatePersistedRuntimeConfig, type IssueRow, type LocalBackup, type PrReviewRunRow, type RepairJobRow } from "../db.js";
+import { addJobEvent, addLocalAuditEvent, appSettingValue, createLocalBackup, db, getAppSettings, hydrateRuntimeConfig, listLocalAuditEvents, persistedRuntimeConfig, prReviewStateFromRuns, restoreLocalBackup, setAppSettingValue, updateAppSettings, updatePersistedRuntimeConfig, type AppSettings, type IssueRow, type LocalBackup, type PrReviewRunRow, type RepairJobRow } from "../db.js";
 import { giteaSyncConfigStatus, syncGiteaIssues } from "../gitea.js";
 import { findLarkContactByAlias, listLarkContacts, syncLarkContactsFromCli } from "../larkContacts.js";
 import { larkMessageWorkerStatus, reconcileLarkMessageWorker } from "../larkWorker.js";
@@ -776,6 +776,18 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
         || (input.data.personEvolution.model !== null && verified.defaults.personEvolution?.model !== input.data.personEvolution.model)
       )) {
         return reply.code(502).send({ code: "LARK_ENGINES_WRITE_UNCONFIRMED", message: "未能确认人物认知演进引擎已生效，请刷新后核对。" });
+      }
+      const localMirror: Partial<AppSettings> = {};
+      if (input.data.conversation?.engineId === "codex" && verified.defaults.conversation.model
+        && modelIdSchema.safeParse(verified.defaults.conversation.model).success) {
+        localMirror.larkCodexModel = verified.defaults.conversation.model;
+      }
+      if (input.data.approvalReviewer?.engineId === "codex" && verified.defaults.approvalReviewer.model
+        && modelIdSchema.safeParse(verified.defaults.approvalReviewer.model).success) {
+        localMirror.larkTurnAutoApprovalModel = verified.defaults.approvalReviewer.model;
+      }
+      if (Object.keys(localMirror).length > 0) {
+        try { updateAppSettings(localMirror); } catch { /* Best-effort local cache mirror after remote confirmation. */ }
       }
       return verified;
     } catch (error) {

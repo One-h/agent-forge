@@ -82,6 +82,7 @@ export function SettingsPage() {
   const [taskMaxPerEngine, setTaskMaxPerEngine] = useState("3");
   const [retentionDays, setRetentionDays] = useState("30");
   const [saving, setSaving] = useState(false);
+  const [engineCatalogVersion, setEngineCatalogVersion] = useState(0);
   const [contactsSyncing, setContactsSyncing] = useState(false);
   const [supportLoading, setSupportLoading] = useState(false);
   const [storedSection, setStoredSection] = usePersistentState<string>("autofix.settings.section", "common");
@@ -142,7 +143,9 @@ export function SettingsPage() {
     setLarkGroupContextMessageLimit(String(next.appSettings.larkGroupContextMessageLimit));
     setLarkGroupContextMaxChars(String(next.appSettings.larkGroupContextMaxChars));
     setLarkCodexModel(next.appSettings.larkCodexModel || "gpt-6.1-terra");
+    setCustomModelMode(false);
     setLarkTurnAutoApprovalModel(next.appSettings.larkTurnAutoApprovalModel || "gpt-6.1-sol");
+    setCustomApprovalModelMode(false);
     setApprovalDataSources((next.appSettings.larkTurnAutoApprovalDataSources ?? []).join("\n"));
     setDeploymentAdapterPath(next.appSettings.deploymentAdapterPath ?? "");
     setSpontaneousChatIds((next.appSettings.larkGroupSpontaneousChatIds ?? []).join("\n"));
@@ -162,6 +165,7 @@ export function SettingsPage() {
 
   const refreshSettings = () => {
     setError("");
+    setEngineCatalogVersion((version) => version + 1);
     void load(true).catch((err) => setError(String(err)));
   };
 
@@ -208,12 +212,23 @@ export function SettingsPage() {
           throw new Error("群聊协同机器人配置未确认，请刷新后重试。");
         }
       }
-      setSettings({ ...refreshed, appSettings: { ...appSettings, larkTurnAutoApprovalModel: refreshed.appSettings.larkTurnAutoApprovalModel } });
+      setSettings({
+        ...refreshed,
+        appSettings: {
+          ...appSettings,
+          larkCodexModel: refreshed.appSettings.larkCodexModel,
+          larkTurnAutoApprovalModel: refreshed.appSettings.larkTurnAutoApprovalModel
+        }
+      });
       setOwnerMentionAssistOwnerId(refreshed.appSettings.larkOwnerMentionAssistOwnerId ?? "");
       setOwnerMentionAssistBotIds((refreshed.appSettings.larkOwnerMentionAssistBotIds ?? []).join("\n"));
+      setLarkCodexModel(refreshed.appSettings.larkCodexModel || "gpt-6.1-terra");
       setLarkTurnAutoApprovalModel(refreshed.appSettings.larkTurnAutoApprovalModel);
       setApprovalDataSources((refreshed.appSettings.larkTurnAutoApprovalDataSources ?? []).join("\n"));
       setDeploymentAdapterPath(refreshed.appSettings.deploymentAdapterPath ?? "");
+      if (patch.larkCodexModel !== undefined || patch.larkTurnAutoApprovalModel !== undefined) {
+        setEngineCatalogVersion((version) => version + 1);
+      }
     } catch (err) {
       setError(String(err));
       await load();
@@ -888,7 +903,10 @@ export function SettingsPage() {
           </div>
         </div>}
 
-        {isLarkArea("models") && <LarkEngineControlPanel />}
+        {isLarkArea("models") && <LarkEngineControlPanel
+          refreshSignal={engineCatalogVersion}
+          onDefaultsSaved={() => { void load().catch((err) => setError(String(err))); }}
+        />}
 
         {isLarkArea("models") && <div className="panel">
           <h3>Codex 默认模型与思考等级</h3>

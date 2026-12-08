@@ -3,10 +3,12 @@ import http from "node:http";
 import test from "node:test";
 import Fastify from "fastify";
 import { config } from "./config.js";
+import { getAppSettings, migrate } from "./db.js";
 import { BackgroundExecutionRegistry, type BackgroundExecutionAdapter } from "./executionAdapter.js";
 import { issueRoutes } from "./routes/issues.js";
 
 test("Forge /api/lark/engines and /api/lark/engines/defaults proxy and verify readback", async () => {
+  migrate();
   const catalog: {
     defaults: {
       conversation: { engineId: string; model: string | null };
@@ -100,6 +102,18 @@ test("Forge /api/lark/engines and /api/lark/engines/defaults proxy and verify re
     assert.equal(updated.statusCode, 200);
     assert.deepEqual(updated.json().defaults.conversation, { engineId: "agy", model: "gemini-4-hydrogen-high" });
     assert.deepEqual(updated.json().defaults.personEvolution, { engineId: "agy", model: "gemini-4-carbon-high" });
+
+    const codexUpdated = await app.inject({
+      method: "PUT",
+      url: "/api/lark/engines/defaults",
+      payload: {
+        conversation: { engineId: "codex", model: "gpt-6.2-sol" },
+        approvalReviewer: { engineId: "codex", model: "gpt-6.2-terra" }
+      }
+    });
+    assert.equal(codexUpdated.statusCode, 200);
+    assert.equal(getAppSettings().larkCodexModel, "gpt-6.2-sol");
+    assert.equal(getAppSettings().larkTurnAutoApprovalModel, "gpt-6.2-terra");
   } finally {
     config.larkAgentUrl = prevUrl;
     config.larkAgentToken = prevToken;
