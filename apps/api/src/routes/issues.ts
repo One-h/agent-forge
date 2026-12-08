@@ -683,6 +683,16 @@ async function executeLarkAgentCapability(app: FastifyInstance, id: string, body
   if (!Number.isInteger(issueId) || issueId <= 0) return { httpStatus: 400, body: { error: "issueId is required" } };
   const response = await app.inject({ method: "POST", url: `/api/issues/${issueId}/repair`, payload: { mode: id === "forge.gitea.review-pr" ? "review_only" : "issue_triage", repoHint: typeof input.repoHint === "string" ? input.repoHint : undefined } });
   const job = response.json() as Record<string, unknown>;
+  if (response.statusCode === 404 && id === "forge.gitea.review-pr") {
+    return {
+      httpStatus: 404,
+      body: {
+        ...job,
+        error: `Forge local issue #${issueId} not found. forge.gitea.review-pr only accepts an existing Forge local issueId, not a Gitea PR number; review standalone Gitea PRs directly with tea-pr-review.`
+      }
+    };
+  }
+  if (response.statusCode >= 400) return { httpStatus: response.statusCode, body: job };
   return { httpStatus: response.statusCode, body: { ...job, _receipt: { status: "executed", summary: id === "forge.gitea.review-pr" ? "已发起 PR 评审任务；任务结果尚未完成验证。" : "已发起 Issue 分析任务；任务结果尚未完成验证。", evidence: job.id ? [`job_id: ${String(job.id)}`] : [] } } };
 }
 
