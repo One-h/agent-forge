@@ -586,7 +586,7 @@ function validOrchestrationContentDisposition(value: string | null): value is st
   if (!match) return false;
   try {
     const decoded = decodeURIComponent(match[1]);
-    return /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,95}\.(?:md|txt|csv|tsv|json|pdf|xlsx|ods)$/iu.test(decoded)
+    return /^[\p{L}\p{N}][\p{L}\p{N}_.+()-]{0,95}\.(?:md|txt|csv|tsv|json|pdf|xlsx|xls|ods|docx|pptx|png|jpg|jpeg|webp|gif|svg|html|htm|zip)$/iu.test(decoded)
       && !decoded.includes("..") && Buffer.byteLength(decoded, "utf8") <= 240;
   } catch { return false; }
 }
@@ -1432,7 +1432,7 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
       const disposition = response.headers.get("content-disposition");
       const length = response.headers.get("content-length");
       if (!response.ok || !validOrchestrationContentDisposition(disposition)
-        || !length || !/^\d{1,7}$/.test(length) || Number(length) > 4 * 1024 * 1024 || response.headers.has("content-encoding")) {
+        || !length || !/^\d{1,8}$/.test(length) || Number(length) > 25 * 1024 * 1024 || response.headers.has("content-encoding")) {
         await response.body?.cancel();
         return reply.code(response.status === 404 ? 404 : response.status === 409 ? 409 : 502).send({ error: "当前结果的冻结文件不可用" });
       }

@@ -3363,12 +3363,20 @@ test("Forge task dashboard proxies only local, authenticated read requests", asy
       "Content-Disposition": 'attachment; filename="result.csv"', "Content-Length": "6"
     } });
     if (url.pathname.endsWith("/files/2")) return new Response("ok\n", { headers: {
-      "Content-Disposition": `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("三仓独立复审汇总.md")}`,
-      "Content-Length": "3"
+      "Content-Disposition": `attachment; filename="artifact.xlsx"; filename*=UTF-8''${encodeURIComponent("美区343图文_D+1_2026-12-01至12-07.xlsx")}`,
+      "Content-Length": "12193901"
     } });
     if (url.pathname.endsWith("/files/3")) return new Response("bad", { headers: {
       "Content-Disposition": `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("../escape.md")}`,
       "Content-Length": "3"
+    } });
+    if (url.pathname.endsWith("/files/4")) return new Response("png", { headers: {
+      "Content-Disposition": 'attachment; filename="trend.png"',
+      "Content-Length": "3"
+    } });
+    if (url.pathname.endsWith("/files/5")) return new Response("big", { headers: {
+      "Content-Disposition": 'attachment; filename="huge.xlsx"',
+      "Content-Length": String(25 * 1024 * 1024 + 1)
     } });
     return Response.json(url.pathname.endsWith(id) ? { id } : { items: [], hasMore: false });
   };
@@ -3393,14 +3401,20 @@ test("Forge task dashboard proxies only local, authenticated read requests", asy
     assert.equal(unicodeFile.statusCode, 200);
     assert.equal(
       unicodeFile.headers["content-disposition"],
-      `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("三仓独立复审汇总.md")}`
+      `attachment; filename="artifact.xlsx"; filename*=UTF-8''${encodeURIComponent("美区343图文_D+1_2026-12-01至12-07.xlsx")}`
     );
     assert.equal(unicodeFile.body, "ok\n");
     assert.equal((await app.inject(`${base}/${id}/results/${resultId}/files/3`)).statusCode, 502);
+    const pngFile = await app.inject(`${base}/${id}/results/${resultId}/files/4`);
+    assert.equal(pngFile.statusCode, 200);
+    assert.equal(pngFile.headers["content-disposition"], 'attachment; filename="trend.png"');
+    assert.equal((await app.inject(`${base}/${id}/results/${resultId}/files/5`)).statusCode, 502);
     assert.deepEqual(calls, [`${upstream}?messageId=42&status=running&offset=50`, `${upstream}/${id}`,
       `${upstream}/${id}/results/${resultId}/files/1`,
       `${upstream}/${id}/results/${resultId}/files/2`,
-      `${upstream}/${id}/results/${resultId}/files/3`]);
+      `${upstream}/${id}/results/${resultId}/files/3`,
+      `${upstream}/${id}/results/${resultId}/files/4`,
+      `${upstream}/${id}/results/${resultId}/files/5`]);
     enabled = false;
     assert.equal((await app.inject(base)).statusCode, 503);
     assert.equal((await app.inject(`${base}/${id}`)).statusCode, 404);
