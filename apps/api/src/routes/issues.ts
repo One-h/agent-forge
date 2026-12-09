@@ -579,6 +579,17 @@ function readOptionalLark(path: string, timeout: number) {
 }
 
 const orchestrationPath = "/v1/orchestration-tasks";
+function validOrchestrationContentDisposition(value: string | null): value is string {
+  if (!value) return false;
+  if (/^attachment; filename="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}"$/.test(value)) return true;
+  const match = /^attachment; filename="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}"; filename\*=UTF-8''([A-Za-z0-9%._-]{1,750})$/.exec(value);
+  if (!match) return false;
+  try {
+    const decoded = decodeURIComponent(match[1]);
+    return /^[\p{L}\p{N}][\p{L}\p{N}_.-]{0,95}\.(?:md|txt|csv|tsv|json|pdf|xlsx|ods)$/iu.test(decoded)
+      && !decoded.includes("..") && Buffer.byteLength(decoded, "utf8") <= 240;
+  } catch { return false; }
+}
 const orchestrationQuery = z.object({ messageId: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   status: z.string().regex(/^[a-z_]{1,40}$/).optional(), offset: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional() }).strict();
 const orchestrationTaskId = z.string().uuid();
@@ -1420,7 +1431,7 @@ export async function issueRoutes(app: FastifyInstance): Promise<void> {
       });
       const disposition = response.headers.get("content-disposition");
       const length = response.headers.get("content-length");
-      if (!response.ok || !disposition || !/^attachment; filename="[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}"$/.test(disposition)
+      if (!response.ok || !validOrchestrationContentDisposition(disposition)
         || !length || !/^\d{1,7}$/.test(length) || Number(length) > 4 * 1024 * 1024 || response.headers.has("content-encoding")) {
         await response.body?.cancel();
         return reply.code(response.status === 404 ? 404 : response.status === 409 ? 409 : 502).send({ error: "当前结果的冻结文件不可用" });

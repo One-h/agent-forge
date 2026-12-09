@@ -3362,6 +3362,14 @@ test("Forge task dashboard proxies only local, authenticated read requests", asy
     if (url.pathname.endsWith("/files/1")) return new Response("col\n1\n", { headers: {
       "Content-Disposition": 'attachment; filename="result.csv"', "Content-Length": "6"
     } });
+    if (url.pathname.endsWith("/files/2")) return new Response("ok\n", { headers: {
+      "Content-Disposition": `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("三仓独立复审汇总.md")}`,
+      "Content-Length": "3"
+    } });
+    if (url.pathname.endsWith("/files/3")) return new Response("bad", { headers: {
+      "Content-Disposition": `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("../escape.md")}`,
+      "Content-Length": "3"
+    } });
     return Response.json(url.pathname.endsWith(id) ? { id } : { items: [], hasMore: false });
   };
   const base = "/api/lark/orchestration-tasks";
@@ -3381,8 +3389,18 @@ test("Forge task dashboard proxies only local, authenticated read requests", asy
     assert.equal(file.headers["content-type"], "application/octet-stream");
     assert.equal(file.headers["content-disposition"], 'attachment; filename="result.csv"');
     assert.equal(file.body, "col\n1\n");
+    const unicodeFile = await app.inject(`${base}/${id}/results/${resultId}/files/2`);
+    assert.equal(unicodeFile.statusCode, 200);
+    assert.equal(
+      unicodeFile.headers["content-disposition"],
+      `attachment; filename="artifact.md"; filename*=UTF-8''${encodeURIComponent("三仓独立复审汇总.md")}`
+    );
+    assert.equal(unicodeFile.body, "ok\n");
+    assert.equal((await app.inject(`${base}/${id}/results/${resultId}/files/3`)).statusCode, 502);
     assert.deepEqual(calls, [`${upstream}?messageId=42&status=running&offset=50`, `${upstream}/${id}`,
-      `${upstream}/${id}/results/${resultId}/files/1`]);
+      `${upstream}/${id}/results/${resultId}/files/1`,
+      `${upstream}/${id}/results/${resultId}/files/2`,
+      `${upstream}/${id}/results/${resultId}/files/3`]);
     enabled = false;
     assert.equal((await app.inject(base)).statusCode, 503);
     assert.equal((await app.inject(`${base}/${id}`)).statusCode, 404);
