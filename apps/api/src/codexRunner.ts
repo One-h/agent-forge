@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { postedCommentMatchesIssue, publishReview, validateReview } from "./reviewPublication.js";
+import { normalizeReviewBody, postedCommentMatchesIssue, publishReview, validateReview } from "./reviewPublication.js";
 import { config } from "./config.js";
 import { type CodexAppServerNotification } from "./codexAppServer.js";
 import { codexAppServer, isCodexAppServerTurnRegistered, registerCodexAppServerTurn, unregisterCodexAppServerTurn } from "./codexAppServerRuntime.js";
@@ -367,8 +367,10 @@ function writePrompt(issue: IssueRow, job: RepairJobRow, taskDir: string): void 
   let template = configurablePrompt(promptTemplateKey(issue, job));
   if (job.mode === "review_only") {
     const standard = fs.readFileSync(promptTemplatePaths.prReview, "utf8");
+    const contractStart = standard.indexOf("## Local review contract");
+    if (contractStart < 0) throw new Error("Missing ## Local review contract in pr-review-job.md");
     if (template !== standard) {
-      template += "\n\n" + standard.slice(standard.indexOf("## Local review contract"));
+      template += "\n\n" + standard.slice(contractStart);
     }
   }
   const prContext = [buildPrReviewContext(issue, job), preparedReviewPackageContext(taskDir)].filter(Boolean).join("\n");
@@ -509,7 +511,9 @@ export function reconcilePrReviewRunArtifacts(limit = 1000): number {
 }
 
 function hasReviewReceipt(job: RepairJobRow, taskDir: string): boolean {
-  return job.mode === "review_only" && reviewRecord(taskDir) !== null;
+  if (job.mode !== "review_only") return false;
+  const record = reviewRecord(taskDir);
+  return record !== null && record.state !== "draft";
 }
 
 async function finishReview(issue: IssueRow, job: RepairJobRow, taskDir: string, runnerError?: string): Promise<void> {
@@ -523,7 +527,7 @@ async function finishReview(issue: IssueRow, job: RepairJobRow, taskDir: string,
     }
     const bodyPath = path.join(taskDir, "review.md");
     if (!fs.lstatSync(bodyPath).isFile()) throw new Error("Expected a regular review.md file");
-    const body = fs.readFileSync(bodyPath, "utf8").trim();
+    const body = normalizeReviewBody(fs.readFileSync(bodyPath, "utf8"));
     const verdict = validateReview(body, record, issue.head_sha);
     complete = true;
     const postedCommentUrl = await publishReview(issue, job.id, body);

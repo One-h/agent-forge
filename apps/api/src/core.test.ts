@@ -5336,7 +5336,19 @@ test("review recovery rejects empty, partial and self-posted drafts before any n
     [reviewBody, { status: "needs_review" }], [reviewBody, { status: "blocked" }],
     [reviewBody, { verdict: "request_changes" }], [reviewBody, { head_sha: "another" }],
     [reviewBody, { verdict: "blocked" }], [reviewBody, { state: "blocked" }],
-    [reviewBody, { state: "draft" }], [reviewBody, { state: "stale" }],
+    [reviewBody, { state: "stale" }],
+    ["```md\n" + reviewBody + "\n```", {}], ["~~~\n" + reviewBody + "\n~~~", {}],
+    [reviewBody + "\n```sh\nnpm test", {}],
+    [reviewBody.replace("## 验证情况", "```md\n## 验证情况\n```"), {}],
+    [reviewBody.replace("未发现阻塞问题", "暂不能给出合并结论"), {}],
+    [reviewBody.replace("未发现阻塞问题", "blocked。未发现阻塞问题"), {}],
+    [reviewBody + " 本次审阅尚未完成。", {}],
+    [tinyReview.replace("完整审查", "本次评审未完成，仅审查"), { tiny: true }],
+    [reviewBody + " 风险：本轮评审仍未完成。", {}],
+    [reviewBody, { summary: "本轮评审未完成" }],
+    [reviewBody.replace("无。", "暂无。"), { verdict: "request_changes" }],
+    ["评审结论：完整审查 aaaaaaa 未发现阻塞问题：仅改文案。验证情况：核对文案一致。", { tiny: true }],
+    [tinyReview.replace("问题：无。", "\n\n问题：无。"), { tiny: true }],
     [reviewBody, { state: "completed", posted: true, posted_comment_url: commentUrl }],
     [reviewBody, { state: "posted", posted: true, posted_comment_url: commentUrl }]
   ];
@@ -5349,6 +5361,21 @@ test("review recovery rejects empty, partial and self-posted drafts before any n
     assert.notEqual((result.run as { status: string }).status, "succeeded");
   }
   assert.equal(network.mock.callCount(), 0);
+});
+
+test("a missing local review contract stops custom prompts before Codex starts", async t => {
+  const run = reviewFixture();
+  const previousRoot = config.workspaceRoot;
+  config.workspaceRoot = process.env.AGENT_FORGE_TEST_ROOT!;
+  t.after(() => { config.workspaceRoot = previousRoot; });
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('prompt.prReview', ?, ?)").run("Custom", nowIso());
+  const template = promptTemplatePath({ kind: "pr" }, { mode: "review_only" });
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) =>
+    args[0] === template ? "Template without marker" : read(...args));
+  const request = t.mock.method(codexAppServer, "request", async () => { throw new Error("Unexpected Codex request"); });
+  await assert.rejects(run(reviewBody, {}, runCodexJob), /Missing ## Local review contract/);
+  assert.equal(request.mock.callCount(), 0);
 });
 
 test("Forge publishes validated reviews once and only confirms the matching Gitea readback", async t => {
@@ -5371,11 +5398,22 @@ test("Forge publishes validated reviews once and only confirms the matching Gite
     assert.equal(url, endpoint + "/issues/comments/17");
     if (mode === "error") return new Response(null, { status: 503 });
     return Response.json({
-      id: 17, body: mode === "body" ? "other" : postedBody,
+      id: 17, body: mode === "body" ? "other" : postedBody.replaceAll("\n", mode === "cr" ? "\r" : "\r\n"),
       html_url: mode === "target" ? commentUrl.replace("/42#", "/43#") : commentUrl
     });
   });
-  for (const [body, fields] of [[reviewBody, { state: "completed" }], [tinyReview, { tiny: true }]] as const) {
+  const statuses = "业务状态包含 blocked 和 needs_review 及 incomplete。现有单测覆盖不完整，合并前仍需人工复核。";
+  const fenced = reviewBody.replace("无。", "示例输出如下。\n````md\n## 验证情况\n```\n本次评审未完成\n````")
+    .replace("核对路由测试通过，未运行集成测试。", "~~~sh\nnpm test\n## 问题\nTests passed\n~~~");
+  const accepted = [
+    [reviewBody, { state: "completed" }], [tinyReview, { tiny: true }],
+    [reviewBody.replace("无。", "暂无。"), {}],
+    [reviewBody.replace("无。", statuses) + " " + statuses, { summary: statuses }],
+    [reviewBody.replace("无。", "单测尚未覆盖全部变更。") + " 合并前仍需人工复核。", {}],
+    [fenced, {}],
+    ["评审结论：未发现阻塞问题：完整审查 aaaaaaa，\n仅改文案。\n问题：暂无。\n验证情况：核对文案与需求一致。", { tiny: true }]
+  ] as const;
+  for (const [body, fields] of accepted) {
     const result = await reviewFixture()(body, fields);
     assert.equal(postedBody, body);
     assert.deepEqual(result.run, { status: "succeeded", posted: 1, posted_comment_url: commentUrl, verdict: "comment" });
@@ -5385,7 +5423,7 @@ test("Forge publishes validated reviews once and only confirms the matching Gite
     assert.equal(result.status, "done");
     assert.match(result.context, /Incremental Review Context/);
   }
-  assert.equal(posts, 2);
+  assert.equal(posts, accepted.length);
   // Exercise the fresh worker and the missing-receipt continuation without spawning Codex.
   const previousRoot = config.workspaceRoot;
   config.workspaceRoot = process.env.AGENT_FORGE_TEST_ROOT!;
@@ -5399,7 +5437,8 @@ test("Forge publishes validated reviews once and only confirms the matching Gite
     assert.doesNotMatch(params.input[0].text, /complete-job|post the review before/);
     const id = "mock-turn-" + ++turns;
     if (turns === 1) fs.unlinkSync(path.join(params.cwd, "record.json"));
-    if (turns === 2) fs.writeFileSync(path.join(params.cwd, "record.json"), JSON.stringify({
+    if (turns === 2) fs.writeFileSync(path.join(params.cwd, "record.json"), JSON.stringify({ state: "draft" }));
+    if (turns === 3) fs.writeFileSync(path.join(params.cwd, "record.json"), JSON.stringify({
       state: "local", posted: false, head_sha: reviewHead, review_complete: true, verdict: "request_changes"
     }));
     setImmediate(() => codexAppServer["handleMessage"]({ method: "turn/completed", params: { turn: { id, status: "completed" } } }));
@@ -5407,22 +5446,23 @@ test("Forge publishes validated reviews once and only confirms the matching Gite
   });
   const changes = reviewBody.replace("未发现阻塞问题", "需要修改，暂不建议合并").replace("无。", "[P1] api.ts:3 空输入导致异常，请先校验。");
   const fresh = await reviewFixture()(changes, {}, runCodexJob);
-  assert.equal(turns, 2);
+  assert.equal(turns, 3);
   assert.equal(fresh.status, "done");
   assert.equal(fresh.record.verdict, "request_changes");
-  assert.equal(posts, 3);
+  assert.equal(posts, accepted.length + 1);
   for (mode of ["error", "body", "target", "timeout", "stale"]) {
     const run = reviewFixture();
     posts = 0;
-    const failure = await run();
+    const failure = await run(reviewBody.replaceAll("\n", "\r\n"));
+    if (mode !== "stale") assert.equal(postedBody, reviewBody);
     assert.equal(failure.status, "failed");
     assert.equal(failure.final.review_complete, true);
     assert.equal(failure.record.posted, false);
     assert.equal(failure.record.posted_comment_url, null);
     assert.equal(failure.context, "");
     const failedMode = mode;
-    mode = "ok";
-    const retry = await run();
+    mode = "cr";
+    const retry = await run(reviewBody.replaceAll("\n", "\r"));
     assert.equal(retry.status, failedMode === "timeout" ? "failed" : "done");
     assert.equal(posts, 1);
   }
