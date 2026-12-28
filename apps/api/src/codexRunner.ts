@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { normalizeReviewBody, postedCommentMatchesIssue, publishReview, validateReview } from "./reviewPublication.js";
 import { config } from "./config.js";
 import { type CodexAppServerNotification } from "./codexAppServer.js";
 import { codexAppServer, isCodexAppServerTurnRegistered, registerCodexAppServerTurn, unregisterCodexAppServerTurn } from "./codexAppServerRuntime.js";
@@ -239,6 +240,13 @@ function previousSuccessfulPrReview(issue: IssueRow, job: RepairJobRow): Previou
     WHERE pr_review_runs.issue_id = ?
       AND repair_jobs.id != ?
       AND pr_review_runs.status = 'succeeded'
+      AND pr_review_runs.posted = 1 AND pr_review_runs.verdict != 'unknown'
+      AND repair_jobs.status = 'done' AND repair_jobs.mode = 'review_only'
+      AND CASE WHEN json_valid(repair_jobs.final_json) THEN
+        json_extract(repair_jobs.final_json, '$.status') = 'done'
+        AND json_type(repair_jobs.final_json, '$.review_complete') = 'true'
+        AND json_extract(repair_jobs.final_json, '$.posted_comment_url') = pr_review_runs.posted_comment_url
+      END
       AND pr_review_runs.head_sha != ?
       AND repair_jobs.codex_session_id IS NOT NULL
     ORDER BY COALESCE(pr_review_runs.finished_at, pr_review_runs.started_at, pr_review_runs.created_at) DESC, pr_review_runs.id DESC
@@ -273,7 +281,7 @@ export function buildPrReviewContext(issue: IssueRow, job: RepairJobRow): string
     `- Use \`${previous.headSha}..${issue.head_sha ?? "<current-head>"}\` as the primary diff range when the review package or scope checks confirm it is valid; otherwise follow the review skill's full-diff fallback.`,
     "- Check the status of prior blocking findings first, then review valid incremental changes and reuse conclusions that still hold.",
     "- Read unchanged callers, shared contracts, or recovery paths for concrete risks when needed; stop once the evidence is sufficient and avoid repeating reliable prior coverage.",
-    "- Keep the posted review concise and focused on new or still-unresolved issues."
+    "- Keep the local review concise and focused on new or still-unresolved issues."
   ].filter(Boolean).join("\n");
 }
 
@@ -356,7 +364,15 @@ function writePrompt(issue: IssueRow, job: RepairJobRow, taskDir: string): void 
         : `PR review package preparation failed: ${packageResult.error ?? "unknown error"}`
     );
   }
-  const template = configurablePrompt(promptTemplateKey(issue, job));
+  let template = configurablePrompt(promptTemplateKey(issue, job));
+  if (job.mode === "review_only") {
+    const standard = fs.readFileSync(promptTemplatePaths.prReview, "utf8");
+    const contractStart = standard.indexOf("## Local review contract");
+    if (contractStart < 0) throw new Error("Missing ## Local review contract in pr-review-job.md");
+    if (template !== standard) {
+      template += "\n\n" + standard.slice(contractStart);
+    }
+  }
   const prContext = [buildPrReviewContext(issue, job), preparedReviewPackageContext(taskDir)].filter(Boolean).join("\n");
   const prompt = template
     .replaceAll("{{JOB_ID}}", String(job.id))
@@ -379,6 +395,7 @@ function writePrompt(issue: IssueRow, job: RepairJobRow, taskDir: string): void 
     .replaceAll("{{PR_REVIEW_CONTEXT}}", prContext);
 
   fs.writeFileSync(path.join(taskDir, "prompt.md"), prompt);
+  if (job.mode === "review_only") return;
   fs.copyFileSync(finalSchemaSourcePath, path.join(taskDir, "final-output.schema.json"));
   writeCompletionHelper(taskDir);
 }
@@ -424,35 +441,6 @@ function reviewVerdict(value: unknown): ReviewRunOutcome["verdict"] {
   return "unknown";
 }
 
-function postedCommentMatchesIssue(commentUrl: string, issueUrl: string | null, baseUrls: string[]): boolean {
-  if (!issueUrl) return false;
-  try {
-    const comment = new URL(commentUrl);
-    const issue = new URL(issueUrl);
-    const valid = (url: URL) => ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
-    if (!valid(comment) || !valid(issue) || !/^#issuecomment-[1-9]\d*$/.test(comment.hash)) return false;
-    const pathname = (url: URL) => url.pathname.replace(/\/+$/, "");
-    const isPrPath = (value: string) => /\/[^/]+\/[^/]+\/pulls\/[1-9]\d*$/.test(value);
-    if (comment.origin === issue.origin && pathname(comment) === pathname(issue)) return isPrPath(pathname(issue));
-
-    // Configured entry points may include different reverse-proxy mount paths.
-    const bases = baseUrls.flatMap((value) => {
-      try {
-        const base = new URL(value);
-        return valid(base) && !base.search && !base.hash ? [base] : [];
-      } catch { return []; }
-    }).sort((a, b) => pathname(b).length - pathname(a).length);
-    const relativePrPath = (url: URL): string | null => {
-      const base = bases.find((candidate) => url.origin === candidate.origin && pathname(url).startsWith(`${pathname(candidate)}/`));
-      if (!base) return null;
-      const relative = pathname(url).slice(pathname(base).length);
-      return /^\/[^/]+\/[^/]+\/pulls\/[1-9]\d*$/.test(relative) ? relative : null;
-    };
-    const expected = relativePrPath(issue);
-    return expected !== null && relativePrPath(comment) === expected;
-  } catch { return false; }
-}
-
 export function reviewRunOutcomeFromArtifacts(finalStatus: string, taskDir: string, issueUrl: string | null, baseUrls = config.giteaBaseUrls.length ? config.giteaBaseUrls : [config.giteaBaseUrl]): ReviewRunOutcome {
   if (finalStatus === "blocked") {
     return { jobStatus: "blocked", runStatus: "cancelled", posted: false, postedCommentUrl: null, verdict: "unknown", error: "PR review was blocked before a confirmed comment was posted" };
@@ -463,7 +451,10 @@ export function reviewRunOutcomeFromArtifacts(finalStatus: string, taskDir: stri
 
   const record = reviewRecord(taskDir);
   const postedCommentUrl = typeof record?.posted_comment_url === "string" ? record.posted_comment_url : null;
+  // Legacy backfill only. Live jobs never take posting evidence from the model.
   const posted = record?.state === "posted"
+    && record.review_complete !== false
+    && reviewVerdict(record.verdict) !== "unknown"
     && record.posted === true
     && Boolean(postedCommentUrl)
     && postedCommentMatchesIssue(postedCommentUrl!, issueUrl, baseUrls);
@@ -519,71 +510,77 @@ export function reconcilePrReviewRunArtifacts(limit = 1000): number {
   return updated;
 }
 
-function tryAutoFinalizePostedReview(job: RepairJobRow, taskDir: string): Record<string, unknown> | null {
-  if (job.mode !== "review_only") {
-    return null;
+function hasReviewReceipt(job: RepairJobRow, taskDir: string): boolean {
+  if (job.mode !== "review_only") return false;
+  const record = reviewRecord(taskDir);
+  return record !== null && record.state !== "draft";
+}
+
+async function finishReview(issue: IssueRow, job: RepairJobRow, taskDir: string, runnerError?: string): Promise<void> {
+  const record = reviewRecord(taskDir) ?? {};
+  let complete = false;
+  let outcome: ReviewRunOutcome;
+  try {
+    if (runnerError) throw new Error(runnerError);
+    if (issue.kind !== "pr" || !issue.head_sha || fs.existsSync(path.join(taskDir, "final.json"))) {
+      throw new Error("Expected a local review without a self-reported final result");
+    }
+    const bodyPath = path.join(taskDir, "review.md");
+    if (!fs.lstatSync(bodyPath).isFile()) throw new Error("Expected a regular review.md file");
+    const body = normalizeReviewBody(fs.readFileSync(bodyPath, "utf8"));
+    const verdict = validateReview(body, record, issue.head_sha);
+    complete = true;
+    const postedCommentUrl = await publishReview(issue, job.id, body);
+    outcome = { jobStatus: "done", runStatus: "succeeded", verdict, posted: true, postedCommentUrl, error: null };
+  } catch (error) {
+    const blocked = record.state === "blocked";
+    outcome = {
+      jobStatus: blocked ? "blocked" : "failed",
+      runStatus: blocked ? "cancelled" : "failed",
+      posted: false, postedCommentUrl: null, verdict: "unknown",
+      error: error instanceof Error ? error.message : "PR review failed"
+    };
   }
-  const issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(job.issue_id) as IssueRow | undefined;
-  if (!issue || issue.kind !== "pr") {
-    return null;
-  }
-  const reviewPath = path.join(taskDir, "review.md");
-  const verificationPath = path.join(taskDir, "verification.md");
-  if (!fs.existsSync(reviewPath) || !fs.existsSync(verificationPath)) {
-    return null;
-  }
-  const outcome = reviewRunOutcomeFromArtifacts("needs_review", taskDir, issue.url);
-  if (outcome.runStatus !== "succeeded") {
-    return null;
-  }
+
+  const summary = outcome.error ?? `Review ${outcome.verdict} posted to ${outcome.postedCommentUrl}`;
   const finalJson = {
-    status: "needs_review",
+    status: outcome.jobStatus,
+    review_complete: complete,
+    posted_comment_url: outcome.postedCommentUrl,
     target_repo: `${issue.repo_owner}/${issue.repo_name}`,
     task_dir: taskDir,
-    worktree_path: job.worktree_path ?? null,
-    branch_name: job.branch_name ?? null,
-    pr_url: issue.url ?? null,
-    summary: `Reviewed ${issue.repo_owner}/${issue.repo_name}#${issue.external_id} and posted the review comment. Auto-finalized because the review and verification artifacts were complete but final.json was missing.`,
-    verification: [
-      `review.md exists: ${reviewPath}`,
-      `verification.md exists: ${verificationPath}`,
-      `record.json confirms posted comment: ${outcome.postedCommentUrl}`
-    ],
-    residual_risk: [
-      "final.json was reconstructed by Agent Forge after Codex stopped before writing the completion artifact",
-      "Use review.md and verification.md as the detailed review evidence"
-    ],
-    triage: {
-      decision: "mid-human-review",
-      scores: {
-        difficulty: 3,
-        workload: 2,
-        importance: 3,
-        complexity: 3
-      },
-      summary: "Review-only PR job; review artifacts and successful posting evidence were already present."
-    },
-    development_plan: {
-      summary: "PR review scope only; no code changes were made.",
-      steps: [
-        "Use the prepared PR review package",
-        "Post the review comment to the existing PR",
-        "Record review evidence",
-        "Auto-finalize the runner contract from completed artifacts"
-      ],
-      target_files: [],
-      verification: [
-        "review.md written",
-        "record.json confirms successful tea comment posting"
-      ],
-      risks: [
-        "Auto-finalized from artifacts because Codex stopped before final.json"
-      ]
-    }
+    pr_url: issue.url,
+    branch_name: null,
+    worktree_path: null,
+    summary,
+    verification: outcome.posted ? [summary] : [],
+    residual_risk: outcome.error ? [summary] : [],
+    triage: { decision: "mid-human-review", summary },
+    development_plan: { summary, steps: [], target_files: [], verification: [], risks: [] }
   };
-  fs.writeFileSync(path.join(taskDir, "final.json"), `${JSON.stringify(finalJson, null, 2)}\n`);
-  addJobEvent(job.id, "warn", "Auto-finalized review job from posted review artifacts after Codex stopped before final.json");
-  return finalJson;
+  // Persist the trusted result before mirroring it to model-writable artifacts.
+  const saved = db.transaction(() => {
+    if (!db.prepare("SELECT 1 FROM repair_jobs WHERE id = ? AND status = 'running'").get(job.id)) return false;
+    applyFinalJsonResult(issue, job, finalJson, outcome);
+    return true;
+  }).immediate();
+  if (!saved) return;
+  const receipt = {
+    ...record, review_complete: complete,
+    state: outcome.posted ? "posted" : record.state === "stale" ? "stale" : outcome.jobStatus,
+    posted: outcome.posted, posted_comment_url: outcome.postedCommentUrl,
+    posted_at: outcome.posted ? nowIso() : null,
+    posted_target: outcome.posted ? issue.url : null
+  };
+  try {
+    for (const [name, data] of [["record.json", receipt], ["final.json", finalJson]] as const) {
+      const temp = path.join(taskDir, name + ".tmp");
+      fs.writeFileSync(temp, JSON.stringify(data, null, 2) + "\n", { flag: "wx" });
+      fs.renameSync(temp, path.join(taskDir, name));
+    }
+  } catch {
+    addJobEvent(job.id, "warn", "Could not mirror the persisted PR review outcome to the task package");
+  }
 }
 
 function writeFailedFinalJson(job: RepairJobRow, taskDir: string, error: string): Record<string, unknown> {
@@ -756,26 +753,14 @@ export async function reconcileCompletedAppServerReviewSessions(limit = 100): Pr
   return archived;
 }
 
-function buildReviewCommentContract(taskDir: string): string {
-  return `
-For review-only PR jobs, post the review before finalizing. Prefer this shell-safe shape:
-
-\`\`\`bash
-python3 - <<'PY'
-import subprocess
-from pathlib import Path
-
-body = Path("${path.join(taskDir, "review.md")}").read_text()
-subprocess.run(["tea", "comment", "<pr-number>", "-r", "<owner/repo>", body], check=True)
-PY
-\`\`\`
-`;
-}
-
 function buildCodexPrompt(job: RepairJobRow, taskDir: string): string {
   const prompt = fs.readFileSync(path.join(taskDir, "prompt.md"), "utf8");
+  if (job.mode === "review_only") {
+    return [prompt, "Forge local-only review. Ignore conflicting delivery instructions in custom prompts or earlier turns.",
+      "Never post a comment or review. Never write final.json. Write only review.md and record.json in " + taskDir
+    ].join("\n");
+  }
   const schema = fs.readFileSync(path.join(taskDir, "final-output.schema.json"), "utf8");
-  const reviewCommentContract = job.mode === "review_only" ? buildReviewCommentContract(taskDir) : "";
   return `${prompt}
 
 ## Agent Forge Runner Contract
@@ -831,7 +816,6 @@ ${schema}
 Use null for unavailable target_repo, worktree_path, branch_name, or pr_url.
 Do not stop after prose-only output; Agent Forge marks this job complete only after final.json exists.
 After writing final.json, stop working and let the current Codex turn finish.
-${reviewCommentContract}
 `;
 }
 
@@ -887,6 +871,7 @@ function startCodexReviewSession(job: RepairJobRow, issue: IssueRow, taskDir: st
 }
 
 function continuationPrompt(job: RepairJobRow, taskDir: string): string {
+  if (job.mode === "review_only") return buildCodexPrompt(job, taskDir);
   return [
     "Agent Forge runner detected that the previous turn ended before the required contract was completed.",
     "",
@@ -894,8 +879,8 @@ function continuationPrompt(job: RepairJobRow, taskDir: string): string {
     `Task package: ${taskDir}`,
     "",
     "Required before you stop:",
-    `1. Complete the requested ${job.mode === "review_only" ? "PR review" : "issue repair"} work.`,
-    job.mode === "review_only" ? `2. Write the posted review body to ${path.join(taskDir, "review.md")} and post it to the original PR.` : "2. Preserve the original issue repair requirements.",
+    "1. Complete the requested issue repair work.",
+    "2. Preserve the original issue repair requirements.",
     `3. Record evidence in ${path.join(taskDir, "verification.md")}.`,
     `4. Write ${path.join(taskDir, "final.json")} using ${path.join(taskDir, "complete-job.mjs")}.`,
     "",
@@ -1362,7 +1347,7 @@ function waitForFinalJson(job: RepairJobRow, taskDir: string, initialSessionName
         resolve();
         return;
       }
-      if (tryAutoFinalizePostedReview(job, taskDir)) {
+      if (hasReviewReceipt(job, taskDir)) {
         clearInterval(timer);
         resolve();
         return;
@@ -1503,13 +1488,14 @@ function waitForFinalJson(job: RepairJobRow, taskDir: string, initialSessionName
   });
 }
 
-export function buildCodexJobThreadParams(): Record<string, unknown> {
+export function buildCodexJobThreadParams(reviewDir?: string): Record<string, unknown> {
   return {
-    cwd: config.workspaceRoot,
+    cwd: reviewDir ?? config.workspaceRoot,
     model: config.codexModel || null,
     approvalPolicy: "never",
-    sandbox: "danger-full-access",
+    sandbox: reviewDir ? "workspace-write" : "danger-full-access",
     config: {
+      ...(reviewDir ? { sandbox_workspace_write: { network_access: false } } : {}),
       model_reasoning_effort: config.codexReasoningEffort
     }
   };
@@ -1546,7 +1532,7 @@ function writeAppServerJobState(
     jobId: job.id,
     threadId,
     turnId,
-    cwd: config.workspaceRoot,
+    cwd: job.mode === "review_only" ? taskDir : config.workspaceRoot,
     updatedAt: nowIso()
   }, null, 2)}\n`);
 }
@@ -1593,7 +1579,7 @@ async function continueAppServerJobRun(run: ActiveAppServerJobRun): Promise<void
     const turn = await codexAppServer.request<AppServerTurnResponse>("turn/start", {
       threadId: run.threadId,
       input: [{ type: "text", text: continuationPrompt(run.job, run.taskDir) }],
-      cwd: config.workspaceRoot,
+      cwd: run.job.mode === "review_only" ? run.taskDir : config.workspaceRoot,
       model: config.codexModel || null,
       effort: config.codexReasoningEffort,
       approvalPolicy: "never"
@@ -1629,7 +1615,7 @@ function handleAppServerJobNotification(run: ActiveAppServerJobRun, notification
     finishAppServerJobRun(run, new Error(`${message}${details}`));
     return;
   }
-  if (readFinalJson(run.taskDir) || tryAutoFinalizePostedReview(run.job, run.taskDir)) {
+  if (readFinalJson(run.taskDir) || hasReviewReceipt(run.job, run.taskDir)) {
     finishAppServerJobRun(run, null);
     return;
   }
@@ -1713,7 +1699,7 @@ function appServerThreadName(issue: IssueRow): string {
 }
 
 async function resumeOrStartAppServerJobThread(job: RepairJobRow, issue: IssueRow, taskDir: string, resumeThreadId: string | null): Promise<string> {
-  const threadParams = buildCodexJobThreadParams();
+  const threadParams = buildCodexJobThreadParams(job.mode === "review_only" ? taskDir : undefined);
   let threadId = resumeThreadId;
   if (threadId) {
     try {
@@ -1756,7 +1742,7 @@ async function runCodexAppServerJob(job: RepairJobRow, issue: IssueRow, taskDir:
   const turn = await codexAppServer.request<AppServerTurnResponse>("turn/start", {
     threadId,
     input: [{ type: "text", text: prompt }],
-    cwd: config.workspaceRoot,
+    cwd: job.mode === "review_only" ? taskDir : config.workspaceRoot,
     model: config.codexModel || null,
     effort: config.codexReasoningEffort,
     approvalPolicy: "never"
@@ -1782,10 +1768,20 @@ export async function runCodexJob(job: RepairJobRow): Promise<void> {
     await runCodexAppServerJob(job, issue, taskDir, prompt, previous?.codexSessionId ?? null);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (job.mode === "review_only") {
+      await finishReview(issue, job, taskDir, message);
+      await archiveCompletedAppServerReview(job, taskDir, job.codex_session_id);
+      return;
+    }
     addJobEvent(job.id, "error", message);
     writeFailedFinalJson(job, taskDir, message);
   }
 
+  if (job.mode === "review_only") {
+    await finishReview(issue, job, taskDir);
+    await archiveCompletedAppServerReview(job, taskDir, job.codex_session_id);
+    return;
+  }
   const finalJson = readFinalJson(taskDir);
   if (!finalJson) {
     throw new Error(`final.json disappeared after wait completed: ${taskDir}`);
@@ -1802,14 +1798,8 @@ function finalJsonToJobStatus(finalJson: Record<string, unknown>, job?: Pick<Rep
   return status === "pr_created" ? "pr_created" : status === "blocked" ? "blocked" : status === "failed" ? "failed" : "done";
 }
 
-function applyFinalJsonResult(issue: IssueRow, job: RepairJobRow, finalJson: Record<string, unknown>): void {
-  let nextStatus = finalJsonToJobStatus(finalJson, job);
-  const reviewOutcome = issue.kind === "pr" && job.mode === "review_only"
-    ? reviewRunOutcomeFromArtifacts(nextStatus, String(finalJson.task_dir ?? job.task_dir ?? ""), issue.url)
-    : null;
-  if (reviewOutcome?.jobStatus === "failed") {
-    nextStatus = "failed";
-  }
+function applyFinalJsonResult(issue: IssueRow, job: RepairJobRow, finalJson: Record<string, unknown>, reviewOutcome?: ReviewRunOutcome): void {
+  const nextStatus = reviewOutcome?.jobStatus ?? finalJsonToJobStatus(finalJson, job);
   const finishedAt = nowIso();
   db.prepare(`
     UPDATE repair_jobs
@@ -1858,6 +1848,15 @@ export async function resumeCodexJob(job: RepairJobRow): Promise<void> {
   }
 
   const taskDir = ensureTaskPackage(issue, job);
+  if (job.mode === "review_only") {
+    if (!hasReviewReceipt(job, taskDir) && !readFinalJson(taskDir)) {
+      if (!isAppServerJobTask(taskDir) || !job.codex_session_id) throw new Error("Missing review thread");
+      await runCodexAppServerJob(job, issue, taskDir, continuationPrompt(job, taskDir), job.codex_session_id);
+    }
+    await finishReview(issue, job, taskDir);
+    await archiveCompletedAppServerReview(job, taskDir, job.codex_session_id);
+    return;
+  }
   writeCompletionHelper(taskDir);
   const finalJson = readFinalJson(taskDir);
   if (finalJson) {

@@ -27,8 +27,12 @@ import {
   preparedReviewPackageContext,
   promptTemplatePath,
   reconcilePrReviewRunArtifacts,
+  resumeCodexJob,
+  runCodexJob,
   reviewRunOutcomeFromArtifacts
 } from "./codexRunner.js";
+import { codexAppServer } from "./codexAppServerRuntime.js";
+import { createReviewOnlyJobForPull } from "./repairJobs.js";
 import {
   buildLarkCodexPrompt,
   buildLarkCodexDeltaPrompt,
@@ -2355,6 +2359,16 @@ test("pull request follow-up review context reuses prior Codex session and narro
 
   const issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(issueId) as Parameters<typeof buildPrReviewContext>[0];
   const job = db.prepare("SELECT * FROM repair_jobs WHERE id = ?").get(currentJobId) as Parameters<typeof buildPrReviewContext>[1];
+  // A legacy succeeded row, even with a known verdict, cannot prove coverage.
+  assert.equal(buildPrReviewContext(issue, job), "");
+  const url = issue.url + "#issuecomment-9";
+  db.prepare("UPDATE pr_review_runs SET posted_comment_url = ? WHERE job_id = ?").run(url, previousJobId);
+  const setFinal = db.prepare("UPDATE repair_jobs SET final_json = ? WHERE id = ?");
+  for (const review_complete of [undefined, false, "true"]) {
+    setFinal.run(JSON.stringify({ status: "needs_review", review_complete, posted_comment_url: url }), previousJobId);
+    assert.equal(buildPrReviewContext(issue, job), "");
+  }
+  setFinal.run(JSON.stringify({ status: "done", review_complete: true, posted_comment_url: url }), previousJobId);
   const context = buildPrReviewContext(issue, job);
   assert.match(context, /Previous reviewed head SHA: `sha-1`/);
   assert.match(context, /Current head SHA: `sha-2`/);
@@ -2914,7 +2928,7 @@ test("all global Lark settings map to one PATCH and independent GET before the l
     const saved = getAppSettings();
     assert.deepEqual(saved, { ...before, ...payload, larkOwnerMentionAssistBotIds: ["ou_botB", "ou_botA"], larkGroupSpontaneousChatIds: ["oc_b", "oc_a"], larkGroupMessageReactionChatIds: ["oc_b", "oc_a"] });
     assert.equal((db.prepare("SELECT count(*) AS count FROM local_audit_events WHERE action = 'settings.updated'").get() as { count: number }).count, 1);
-    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 31);
+    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 34);
     assert.equal(Object.keys(expected).length, Object.keys(saved).filter((key) => key.startsWith("lark")).length);
   } finally { config.larkAgentUrl = previousUrl; globalThis.fetch = originalFetch; await app.close(); }
 });
@@ -5274,6 +5288,186 @@ test("Codex JSONL diagnostics detect completed turns without final artifacts", (
   });
 });
 
+const reviewHead = "a".repeat(40);
+const reviewBody = "## 评审结论\n\n未发现阻塞问题。完整审查 main...aaaaaaa。\n\n## 问题\n\n无。\n\n## 验证情况\n\n核对路由测试通过，未运行集成测试。";
+const tinyReview = "评审结论：完整审查 aaaaaaa 文案变更，未发现阻塞问题。问题：无。验证情况：核对文案与需求一致。";
+const reviewUrl = "https://git.example/acme/api/pulls/42";
+const commentUrl = reviewUrl + "#issuecomment-17";
+
+function reviewFixture() {
+  resetTables();
+  const now = nowIso();
+  const issueId = Number(db.prepare(`
+    INSERT INTO issues (source, external_id, kind, repo_owner, repo_name, title, body, url, head_sha, status, created_at, updated_at)
+    VALUES ('gitea', '42', 'pr', 'acme', 'api', 'Review me', '', ?, ?, 'open', ?, ?)
+  `).run(reviewUrl, reviewHead, now, now).lastInsertRowid);
+  const issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(issueId) as Parameters<typeof buildPrReviewContext>[0];
+
+  return async (body = reviewBody, patch = {}, execute = resumeCodexJob) => {
+    const created = createReviewOnlyJobForPull(issue, "api", { retryFailed: true });
+    assert.ok(created.ok);
+    const dir = fs.mkdtempSync(path.join(process.env.AGENT_FORGE_TEST_ROOT!, "review-"));
+    const job = { ...created.job, task_dir: dir };
+    db.prepare("UPDATE repair_jobs SET task_dir = ?, status = 'running' WHERE id = ?").run(dir, job.id);
+    db.prepare("UPDATE pr_review_runs SET status = 'running' WHERE job_id = ?").run(job.id);
+    fs.writeFileSync(path.join(dir, "review.md"), body);
+    fs.writeFileSync(path.join(dir, "record.json"), JSON.stringify({
+      state: "local", posted: false, head_sha: reviewHead, review_complete: true, verdict: "comment", ...patch
+    }));
+    await execute(job);
+    const run = db.prepare("SELECT status, posted, posted_comment_url, verdict FROM pr_review_runs WHERE job_id = ?").get(job.id);
+    const result = db.prepare("SELECT status, final_json FROM repair_jobs WHERE id = ?").get(job.id) as { status: string; final_json: string };
+    const record = JSON.parse(fs.readFileSync(path.join(dir, "record.json"), "utf8"));
+    db.prepare("UPDATE repair_jobs SET codex_session_id = 'prior' WHERE id = ?").run(job.id);
+    const context = buildPrReviewContext({ ...issue, head_sha: "next" }, { ...job, id: -1 });
+    return { run, record, status: result.status, final: JSON.parse(result.final_json), context };
+  };
+}
+
+test("review recovery rejects empty, partial and self-posted drafts before any network access", async t => {
+  const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected network"); });
+  const run = reviewFixture();
+  const invalid: Array<[string, object]> = [
+    ["", {}], [reviewBody.replace("## 问题", ""), {}], [reviewBody.replace("无。", "   "), {}],
+    [reviewBody.replace("无。", "待补充"), {}], [reviewBody.replace("aaaaaaa", "bbbbbbb"), {}],
+    [reviewBody + " 完整审查仍待完成。", {}], [reviewBody + " 尚未覆盖全部增量。", {}],
+    [tinyReview, {}], [tinyReview.split("验证情况")[0], { tiny: true }],
+    [reviewBody, { review_complete: false }], [reviewBody, { verdict: "needs_review" }],
+    [reviewBody, { status: "needs_review" }], [reviewBody, { status: "blocked" }],
+    [reviewBody, { verdict: "request_changes" }], [reviewBody, { head_sha: "another" }],
+    [reviewBody, { verdict: "blocked" }], [reviewBody, { state: "blocked" }],
+    [reviewBody, { state: "stale" }],
+    ["```md\n" + reviewBody + "\n```", {}], ["~~~\n" + reviewBody + "\n~~~", {}],
+    [reviewBody + "\n```sh\nnpm test", {}],
+    [reviewBody.replace("## 验证情况", "```md\n## 验证情况\n```"), {}],
+    [reviewBody.replace("未发现阻塞问题", "暂不能给出合并结论"), {}],
+    [reviewBody.replace("未发现阻塞问题", "blocked。未发现阻塞问题"), {}],
+    [reviewBody + " 本次审阅尚未完成。", {}],
+    [tinyReview.replace("完整审查", "本次评审未完成，仅审查"), { tiny: true }],
+    [reviewBody + " 风险：本轮评审仍未完成。", {}],
+    [reviewBody, { summary: "本轮评审未完成" }],
+    [reviewBody.replace("无。", "暂无。"), { verdict: "request_changes" }],
+    ["评审结论：完整审查 aaaaaaa 未发现阻塞问题：仅改文案。验证情况：核对文案一致。", { tiny: true }],
+    [tinyReview.replace("问题：无。", "\n\n问题：无。"), { tiny: true }],
+    [reviewBody, { state: "completed", posted: true, posted_comment_url: commentUrl }],
+    [reviewBody, { state: "posted", posted: true, posted_comment_url: commentUrl }]
+  ];
+  for (const [body, fields] of invalid) {
+    const result = await run(body, fields);
+    assert.notEqual(result.status, "done");
+    assert.equal(result.final.review_complete, false);
+    assert.equal(result.record.posted, false);
+    assert.equal(result.context, "");
+    assert.notEqual((result.run as { status: string }).status, "succeeded");
+  }
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("a missing local review contract stops custom prompts before Codex starts", async t => {
+  const run = reviewFixture();
+  const previousRoot = config.workspaceRoot;
+  config.workspaceRoot = process.env.AGENT_FORGE_TEST_ROOT!;
+  t.after(() => { config.workspaceRoot = previousRoot; });
+  db.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('prompt.prReview', ?, ?)").run("Custom", nowIso());
+  const template = promptTemplatePath({ kind: "pr" }, { mode: "review_only" });
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) =>
+    args[0] === template ? "Template without marker" : read(...args));
+  const request = t.mock.method(codexAppServer, "request", async () => { throw new Error("Unexpected Codex request"); });
+  await assert.rejects(run(reviewBody, {}, runCodexJob), /Missing ## Local review contract/);
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test("Forge publishes validated reviews once and only confirms the matching Gitea readback", async t => {
+  let posts = 0;
+  let mode = "ok";
+  let postedBody = "";
+  const endpoint = "https://git.example/api/v1/repos/acme/api";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(init.redirect, "error");
+    if (url === endpoint + "/pulls/42" && init.method === "GET") {
+      return Response.json({ state: "open", number: 42, head: { sha: mode === "stale" ? "other" : reviewHead } });
+    }
+    if (init.method === "POST") {
+      posts++;
+      assert.equal(url, endpoint + "/issues/42/comments");
+      postedBody = JSON.parse(String(init.body)).body;
+      if (mode === "timeout") throw new Error("timeout");
+      return Response.json({ id: 17 });
+    }
+    assert.equal(url, endpoint + "/issues/comments/17");
+    if (mode === "error") return new Response(null, { status: 503 });
+    return Response.json({
+      id: 17, body: mode === "body" ? "other" : postedBody.replaceAll("\n", mode === "cr" ? "\r" : "\r\n"),
+      html_url: mode === "target" ? commentUrl.replace("/42#", "/43#") : commentUrl
+    });
+  });
+  const statuses = "业务状态包含 blocked 和 needs_review 及 incomplete。现有单测覆盖不完整，合并前仍需人工复核。";
+  const fenced = reviewBody.replace("无。", "示例输出如下。\n````md\n## 验证情况\n```\n本次评审未完成\n````")
+    .replace("核对路由测试通过，未运行集成测试。", "~~~sh\nnpm test\n## 问题\nTests passed\n~~~");
+  const accepted = [
+    [reviewBody, { state: "completed" }], [tinyReview, { tiny: true }],
+    [reviewBody.replace("无。", "暂无。"), {}],
+    [reviewBody.replace("无。", statuses) + " " + statuses, { summary: statuses }],
+    [reviewBody.replace("无。", "单测尚未覆盖全部变更。") + " 合并前仍需人工复核。", {}],
+    [fenced, {}],
+    ["评审结论：未发现阻塞问题：完整审查 aaaaaaa，\n仅改文案。\n问题：暂无。\n验证情况：核对文案与需求一致。", { tiny: true }]
+  ] as const;
+  for (const [body, fields] of accepted) {
+    const result = await reviewFixture()(body, fields);
+    assert.equal(postedBody, body);
+    assert.deepEqual(result.run, { status: "succeeded", posted: 1, posted_comment_url: commentUrl, verdict: "comment" });
+    assert.equal(result.record.state, "posted");
+    assert.equal(result.record.posted_comment_url, commentUrl);
+    assert.equal(result.final.review_complete, true);
+    assert.equal(result.status, "done");
+    assert.match(result.context, /Incremental Review Context/);
+  }
+  assert.equal(posts, accepted.length);
+  // Exercise the fresh worker and the missing-receipt continuation without spawning Codex.
+  const previousRoot = config.workspaceRoot;
+  config.workspaceRoot = process.env.AGENT_FORGE_TEST_ROOT!;
+  t.after(() => { config.workspaceRoot = previousRoot; });
+  let turns = 0;
+  t.mock.method(codexAppServer, "request", async (method: string, params: { cwd: string; input: Array<{ text: string }> }) => {
+    if (method === "thread/start") return { thread: { id: "mock-thread" } };
+    if (method === "thread/archive") return {};
+    assert.equal(method, "turn/start");
+    assert.match(params.input[0].text, /Never post a comment/);
+    assert.doesNotMatch(params.input[0].text, /complete-job|post the review before/);
+    const id = "mock-turn-" + ++turns;
+    if (turns === 1) fs.unlinkSync(path.join(params.cwd, "record.json"));
+    if (turns === 2) fs.writeFileSync(path.join(params.cwd, "record.json"), JSON.stringify({ state: "draft" }));
+    if (turns === 3) fs.writeFileSync(path.join(params.cwd, "record.json"), JSON.stringify({
+      state: "local", posted: false, head_sha: reviewHead, review_complete: true, verdict: "request_changes"
+    }));
+    setImmediate(() => codexAppServer["handleMessage"]({ method: "turn/completed", params: { turn: { id, status: "completed" } } }));
+    return { turn: { id } };
+  });
+  const changes = reviewBody.replace("未发现阻塞问题", "需要修改，暂不建议合并").replace("无。", "[P1] api.ts:3 空输入导致异常，请先校验。");
+  const fresh = await reviewFixture()(changes, {}, runCodexJob);
+  assert.equal(turns, 3);
+  assert.equal(fresh.status, "done");
+  assert.equal(fresh.record.verdict, "request_changes");
+  assert.equal(posts, accepted.length + 1);
+  for (mode of ["error", "body", "target", "timeout", "stale"]) {
+    const run = reviewFixture();
+    posts = 0;
+    const failure = await run(reviewBody.replaceAll("\n", "\r\n"));
+    if (mode !== "stale") assert.equal(postedBody, reviewBody);
+    assert.equal(failure.status, "failed");
+    assert.equal(failure.final.review_complete, true);
+    assert.equal(failure.record.posted, false);
+    assert.equal(failure.record.posted_comment_url, null);
+    assert.equal(failure.context, "");
+    const failedMode = mode;
+    mode = "cr";
+    const retry = await run(reviewBody.replaceAll("\n", "\r"));
+    assert.equal(retry.status, failedMode === "timeout" ? "failed" : "done");
+    assert.equal(posts, 1);
+  }
+});
+
 test("PR review outcome requires a posted record artifact and preserves the review verdict", () => {
   const taskDir = fs.mkdtempSync(path.join(os.tmpdir(), "autofix-review-outcome-"));
   const issueUrl = "https://git.example/acme/api/pulls/42";
@@ -5424,8 +5618,13 @@ test("Codex runner uses separate lightweight prompts for PR review and issue rep
 test("PR review prompt delegates review workflow to tea-pr-review skill", () => {
   const prompt = fs.readFileSync(path.join(repoRoot, "prompts", "pr-review-job.md"), "utf8");
   assert.match(prompt, /tea-pr-review/);
-  assert.match(prompt, /Save the posted review body to/);
-  assert.match(prompt, /Finish by writing `final\.json`/);
+  assert.match(prompt, /Never publish/);
+  assert.match(prompt, /## 评审结论[\s\S]*## 问题[\s\S]*## 验证情况/);
+  assert.match(prompt, /draft, local, posted, failed, stale and blocked/);
+  assert.match(prompt, /review_complete/);
+  const params = buildCodexJobThreadParams("/tmp/review");
+  assert.equal(params.sandbox, "workspace-write");
+  assert.equal(params.cwd, "/tmp/review");
   assert.doesNotMatch(prompt, /Inspect the real PR metadata and diff with `tea` and local `git`/);
   assert.doesNotMatch(prompt, /findings-first review/);
 });
