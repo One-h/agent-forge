@@ -2914,7 +2914,7 @@ test("all global Lark settings map to one PATCH and independent GET before the l
     const saved = getAppSettings();
     assert.deepEqual(saved, { ...before, ...payload, larkOwnerMentionAssistBotIds: ["ou_botB", "ou_botA"], larkGroupSpontaneousChatIds: ["oc_b", "oc_a"], larkGroupMessageReactionChatIds: ["oc_b", "oc_a"] });
     assert.equal((db.prepare("SELECT count(*) AS count FROM local_audit_events WHERE action = 'settings.updated'").get() as { count: number }).count, 1);
-    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 31);
+    assert.equal(Object.keys(larkRuntimeSettingsSchema.shape).length, 34);
     assert.equal(Object.keys(expected).length, Object.keys(saved).filter((key) => key.startsWith("lark")).length);
   } finally { config.larkAgentUrl = previousUrl; globalThis.fetch = originalFetch; await app.close(); }
 });
